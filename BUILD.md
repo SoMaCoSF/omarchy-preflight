@@ -1147,8 +1147,13 @@ that predates this build); it did not reproduce in the
 other four runs, including the final-bytes run below.
 
 **Final bytes:** suite 56/56 green on the tree;
-`tests/run-fixture.sh` clean (above). Fresh-clone run
-recorded at ship.
+`tests/run-fixture.sh` clean (above). Ship: commit
+22d6200 pushed to SoMaCoSF/omarchy-preflight and
+verified by ls-remote (`22d62001e0eb…` at refs/heads/
+main); a fresh clone of that head runs the suite 56/56
+green and the fixture script at EXIT=0. The fleet index
+row (somacomarchy-plugins) moves to 0.4.0 in the same
+act.
 
 ### Honest remainders
 
