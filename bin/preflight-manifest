@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+# Ghost Catalog: SOM-DOC-11044 | somacomarchy.preflight | SoMaCoSF
+"""somacomarchy.preflight manifest editor: the Manifest tab's
+write path — the founder's requirement that anyone can modify
+what the checker checks, from the panel, with no file editing.
+
+  show                 print the manifest in force (JSON) and
+                       which source serves it (seed|override)
+  add --label L --section S --kind K --target T
+      --grade-class C [--remedy R] [--source S]
+                       append one item; --section names an
+                       existing section id or a new section
+                       title. Kinds offered by the panel form:
+                       which, cmd, file, dir, tcp,
+                       python-module, manual (for manual, the
+                       target is the instruction text itself)
+  remove --id ID       remove one item by id
+  reset                delete the override; the shipped seed
+                       serves again
+
+Every edit writes the state dir's checks.override.json (the
+operator's copy). The shipped seed checks.json in the plugin
+tree is NEVER rewritten by this verb — reset is the only way
+back, and it deletes the override, not the seed. The override
+is validated before it is written; an invalid edit is refused
+with the problems named.
+
+Usage: preflight-manifest <verb> [flags]
+Exit: 0 ok, 2 on a refused edit (JSON error, never a traceback).
+"""
+
+import argparse
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import preflightlib as lib  # noqa: E402
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="preflight-manifest")
+    sub = parser.add_subparsers(dest="verb")
+    sub.add_parser("show")
+    add = sub.add_parser("add")
+    add.add_argument("--label", required=True)
+    add.add_argument("--section", required=True)
+    add.add_argument("--kind", required=True)
+    add.add_argument("--target", required=True)
+    add.add_argument("--grade-class", required=True,
+                     dest="grade_class")
+    add.add_argument("--remedy", default="")
+    add.add_argument("--source", default="")
+    rem = sub.add_parser("remove")
+    rem.add_argument("--id", required=True)
+    sub.add_parser("reset")
+    args = parser.parse_args(argv[1:])
+    try:
+        if args.verb == "show":
+            manifest, source = lib.load_manifest()
+            print(json.dumps({
+                "source": source,
+                "seedPath": lib.seed_path(),
+                "overridePath": lib.override_path(),
+                "manifest": manifest,
+            }, indent=1))
+            return 0
+        if args.verb == "add":
+            if args.grade_class not in lib.GRADE_CLASSES:
+                raise lib.ManifestError(
+                    "grade class must be one of %s"
+                    % ", ".join(lib.GRADE_CLASSES))
+            item = lib.manifest_add(
+                args.section, args.label, args.kind, args.target,
+                args.grade_class, remedy=args.remedy,
+                source=args.source)
+            print(json.dumps({"added": item, "source": "override"},
+                             indent=1))
+            return 0
+        if args.verb == "remove":
+            lib.manifest_remove(args.id)
+            print(json.dumps({"removed": args.id,
+                              "source": "override"}, indent=1))
+            return 0
+        if args.verb == "reset":
+            removed = lib.manifest_reset()
+            print(json.dumps({"reset": removed, "source": "seed"},
+                             indent=1))
+            return 0
+    except lib.ManifestError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 2
+    parser.print_usage(sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

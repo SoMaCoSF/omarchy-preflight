@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+# Ghost Catalog: SOM-DOC-11044 | somacomarchy.preflight | SoMaCoSF
+"""somacomarchy.preflight run: execute the checklist in force
+(the state dir's override when present, else the shipped seed
+checks.json), honoring the panel's persisted selection.
+
+Read-only toward the box: installs nothing, starts nothing,
+writes only inside this plugin's state dir (last-run.json,
+runs.jsonl, verdicts.jsonl) plus one imbuuid-mem receipt record
+when the mem plugin is present (kind panel, body.surface
+"preflight") — absence stated in the output, never a failure.
+
+Usage:
+  preflight-run [--json] [--all] [--items id,id,...]
+
+  (no flags)   run the panel's persisted selection
+  --all        run every item in the manifest
+  --items      run exactly these item ids
+
+Exit: 0 when no run item graded MISSING, 1 otherwise, 2 on a
+manifest error (printed as JSON, never a traceback).
+"""
+
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import preflightlib as lib  # noqa: E402
+
+
+def main(argv):
+    as_json = "--json" in argv
+    selected = ...
+    if "--all" in argv:
+        selected = None
+    for i, arg in enumerate(argv):
+        if arg == "--items" and i + 1 < len(argv):
+            selected = [s for s in argv[i + 1].split(",") if s]
+    try:
+        if selected is ...:
+            run, code = lib.run_checks()
+        else:
+            run, code = lib.run_checks(selected_ids=selected)
+    except lib.ManifestError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 2
+    if as_json:
+        print(json.dumps(run, indent=1))
+    else:
+        print(lib.format_text(run))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

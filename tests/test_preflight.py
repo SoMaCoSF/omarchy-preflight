@@ -1,0 +1,524 @@
+#!/usr/bin/env python3
+# Ghost Catalog: SOM-DOC-11044 | somacomarchy.preflight | SoMaCoSF
+"""Test suite for somacomarchy.preflight, on the tree's final
+bytes. Run: python3 tests/test_preflight.py
+
+Coverage:
+  - the shipped seed manifest parses, validates, and carries
+    the skill checker's full checklist: expanded against the
+    pinned fleet fixture it emits exactly 47 items.
+  - PARITY with the design source: the plugin runner and the
+    skill checker (SOM-DOC-11036, custom-skills/omarchy-
+    preflight) emit identical (section, label, grade) sequences
+    in the fake-box fixture AND on this machine's real env.
+  - the fake-box fixture run grades clean (40 PASS / 0 MISSING
+    / 1 OPTIONAL / 0 UNKNOWN / 6 MANUAL, exit 0), the same
+    numbers as the skill's own fixture run.
+  - selector persistence: the state verb round-trips the
+    selection, and the probe's per-item flags follow it.
+  - the runner honors the selection: an unchecked required item
+    does not run and does not fail the run.
+  - manifest editing: add lands in the state-dir override and
+    the runner obeys it; remove and reset behave; the shipped
+    seed's bytes never change.
+  - run receipts: with a mem writer present, one mem-add call
+    carries kind panel + body.surface preflight; absent, the
+    run states the absence and still stands.
+  - update-check states against local git fixtures: available,
+    current, ahead (never an offer), unknown.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TREE = os.path.dirname(HERE)
+BIN = os.path.join(TREE, "bin")
+sys.path.insert(0, BIN)
+import preflightlib as lib  # noqa: E402
+
+SKILL_CHECKER = os.path.expanduser(
+    "~/workspace/custom-skills/omarchy-preflight/scripts/"
+    "omarchy-preflight.py")
+FLEET_FIXTURE = os.path.join(HERE, "fleet-fixture.json")
+
+
+def run(argv, env, timeout=60):
+    p = subprocess.run(argv, capture_output=True, text=True,
+                       env=env, timeout=timeout)
+    return p.returncode, p.stdout, p.stderr
+
+
+def base_env(extra=None):
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": os.path.expanduser("~"),
+        "LANG": "C.UTF-8",
+    }
+    if extra:
+        env.update(extra)
+    return env
+
+
+class Listener(threading.Thread):
+    """A loopback answerer with a clean lifecycle: accept with
+    a timeout, stop on request, join on teardown — a leaked
+    listener would poison the VM-parity test that runs later in
+    the same process."""
+
+    def __init__(self, port):
+        super().__init__(daemon=True)
+        self.port = port
+        self.stopped = threading.Event()
+        self.sock = socket.socket()
+        self.sock.setsockopt(socket.SOL_SOCKET,
+                             socket.SO_REUSEADDR, 1)
+        try:
+            self.sock.bind(("127.0.0.1", port))
+            self.sock.listen(5)
+            self.sock.settimeout(0.25)
+        except OSError:
+            # Something already answers on this port (a prior
+            # class's listener not yet reaped): the checks only
+            # need an answerer, so proceed without owning it.
+            self.sock.close()
+            self.sock = None
+
+    def run(self):
+        if self.sock is None:
+            return
+        while not self.stopped.is_set():
+            try:
+                conn, _ = self.sock.accept()
+                conn.close()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+    def stop(self):
+        self.stopped.set()
+        if self.sock is not None:
+            self.sock.close()
+        self.join(timeout=2)
+
+
+def build_fixture(root):
+    """The skill fixture's fake box (SOM-DOC-11036), rebuilt in
+    Python: stub binaries, the pinned 8-entry fleet index as the
+    manager's fetched copy, eight installed plugins enabled in
+    shell.json, real state files. Returns (home, bindir)."""
+    home = os.path.join(root, "home")
+    bindir = os.path.join(root, "bin")
+    for d in (bindir,
+              os.path.join(home, ".config/omarchy/plugins"),
+              os.path.join(home, ".local/state/omarchy/tessera"),
+              os.path.join(home, ".local/state/omarchy/"
+                           "somacomarchy-manager/repo"),
+              os.path.join(home, ".local/state/omarchy/imbuuid-mem"),
+              os.path.join(home, ".local/state/omarchy/"
+                           "remove-your-data/engine/scripts"),
+              os.path.join(home, ".local/state/omarchy/"
+                           "remove-your-data/workspace"),
+              os.path.join(home, ".local/state/omarchy/forma/bin"),
+              os.path.join(home, ".local/bin"),
+              os.path.join(home, "Pictures/Captures")):
+        os.makedirs(d, exist_ok=True)
+
+    def stub(name, body):
+        path = os.path.join(bindir, name)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n%s\n" % body)
+        os.chmod(path, 0o755)
+
+    stub("omarchy", "exit 0")
+    stub("omarchy-shell",
+         'if [ "$1 $2" = "shell ping" ]; then echo pong; fi; exit 0')
+    stub("hyprctl", 'echo "hyprctl v0.45.0 (fixture)"; exit 0')
+    stub("cargo", "exit 0")
+    stub("rustc", 'echo "rustc 1.88.0 (fixture)"; exit 0')
+    stub("bun", 'echo "1.2.0"; exit 0')
+    stub("grim", "exit 0")
+    stub("slurp", "exit 0")
+    stub("omasnap", "exit 0")
+    stub("tesserax", 'echo "tesserax 0.4.20 (fixture build)"; exit 0')
+    stub("nvidia-smi",
+         'echo "NVIDIA GeForce RTX 3070 Laptop GPU (fixture)"; exit 0')
+    stub("nvcc", 'echo "nvcc fixture release 12.8"; exit 0')
+    stub("gh", 'echo "Logged in to github.com (fixture)"; exit 0')
+    stub("xdg-user-dir", 'echo "%s"; exit 0'
+         % os.path.join(home, "Pictures"))
+
+    shutil.copy(FLEET_FIXTURE, os.path.join(
+        home, ".local/state/omarchy/somacomarchy-manager/repo/"
+        "fleet.json"))
+
+    def mkplugin(pid, version):
+        d = os.path.join(home, ".config/omarchy/plugins", pid)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "manifest.json"), "w") as fh:
+            fh.write('{"id": "%s", "version": "%s", "kinds": '
+                     '["service", "panel"]}\n' % (pid, version))
+
+    mkplugin("somacomarchy.tessera", "0.11.0")
+    mkplugin("somacomarchy.removeyourdata", "0.5.0")
+    mkplugin("somacomarchy.conversation", "0.1.0")
+    mkplugin("somacomarchy.imbuuid-mem", "0.1.0")
+    mkplugin("somacomarchy.forma", "0.2.0")
+    mkplugin("somacomarchy.manager", "0.1.0")
+    mkplugin("somacomarchy.anime", "0.1.0")
+    mkplugin("nixfred.infomarchy", "1.5.2")
+    with open(os.path.join(home, ".config/omarchy/shell.json"),
+              "w") as fh:
+        fh.write('{"shell": {"panels": {'
+                 '"somacomarchy.tessera": {}, '
+                 '"somacomarchy.removeyourdata": {}, '
+                 '"somacomarchy.conversation": {}, '
+                 '"somacomarchy.imbuuid-mem": {}, '
+                 '"somacomarchy.forma": {}, '
+                 '"somacomarchy.manager": {}, '
+                 '"somacomarchy.anime": {}, '
+                 '"nixfred.infomarchy": {}}}}')
+
+    with open(os.path.join(home, ".local/state/omarchy/tessera/"
+                           "port"), "w") as fh:
+        fh.write("18765\n")
+    import sqlite3
+    db = os.path.join(home, ".local/state/omarchy/imbuuid-mem/"
+                      "mem.db")
+    conn = sqlite3.connect(db)
+    conn.execute("create table records (id text, kind text, "
+                 "ts text, source text, summary text, body text, "
+                 "supersedes text)")
+    conn.executemany(
+        "insert into records values (?,?,?,?,?,?,?)",
+        [("a", "note", "t", "fixture", "one", "{}", None),
+         ("b", "note", "t", "fixture", "two", "{}", None),
+         ("c", "note", "t", "fixture", "three", "{}", None)])
+    conn.commit()
+    conn.close()
+    open(os.path.join(home, ".local/state/omarchy/remove-your-data/"
+                      "engine/scripts/ryd.py"), "w").close()
+    open(os.path.join(home, ".local/state/omarchy/remove-your-data/"
+                      "workspace/takedown.db"), "w").close()
+    with open(os.path.join(home, ".local/state/omarchy/forma/"
+                           "install.json"), "w") as fh:
+        fh.write('{"pin": "ead121e73d28bb0b7fd02a2b6e63fa5e076fb8", '
+                 '"version": "0.4.0"}\n')
+    for name in ("forma", "forma-mcp", "forma-server"):
+        path = os.path.join(home, ".local/state/omarchy/forma/bin",
+                            name)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\nexit 0\n")
+        os.chmod(path, 0o755)
+    imbue = os.path.join(home, ".local/bin/imbue")
+    with open(imbue, "w") as fh:
+        fh.write("#!/bin/sh\nexit 0\n")
+    os.chmod(imbue, 0o755)
+    with open(os.path.join(home, ".bashrc"), "w") as fh:
+        fh.write("# fixture rc\nexport EDITOR=vim\n"
+                 "# >>> somacomarchy aliases (SOM-DOC-11035) >>>\n"
+                 "alias panel-chat='x'\n"
+                 "# <<< somacomarchy aliases (SOM-DOC-11035) <<<\n")
+    return home, bindir
+
+
+class FixtureCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="preflight-test-")
+        cls.home, cls.bindir = build_fixture(cls.tmp)
+        cls.state = os.path.join(cls.tmp, "pfstate")
+        cls.env = base_env({
+            "HOME": cls.home,
+            "PATH": cls.bindir + ":/usr/bin:/bin",
+            "PREFLIGHT_STATE_DIR": cls.state,
+        })
+        cls.listeners = [Listener(p) for p in (8765, 8791, 18765)]
+        for lst in cls.listeners:
+            lst.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        for lst in cls.listeners:
+            lst.stop()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def plugin_run(self, extra_env=None, args=("--json",)):
+        env = dict(self.env)
+        if extra_env:
+            env.update(extra_env)
+        rc, out, _err = run([os.path.join(BIN, "preflight-run"),
+                             *args], env)
+        return rc, json.loads(out)
+
+    def skill_run(self):
+        rc, out, _err = run([sys.executable, SKILL_CHECKER,
+                             "--json"], self.env)
+        return rc, json.loads(out)
+
+
+class TestManifestShape(unittest.TestCase):
+    def test_seed_parses_and_validates(self):
+        data = json.load(open(os.path.join(TREE, "checks.json")))
+        self.assertEqual(lib.validate_manifest(data), [])
+        self.assertEqual(len(data["sections"]), 10)
+        self.assertEqual(len(data["items"]), 40)
+
+    def test_no_item_hardcoded_in_runner(self):
+        # The runner holds probe logic only: no seed item label
+        # appears in preflightlib.py.
+        src = open(os.path.join(BIN, "preflightlib.py")).read()
+        data = json.load(open(os.path.join(TREE, "checks.json")))
+        for item in data["items"]:
+            if item["probe"]["kind"] in ("fleet-plugins",
+                                         "aliases-block",
+                                         "fleet-index"):
+                continue  # generators name their rows at run time
+            if item["label"] in lib.PROBE_KINDS:
+                continue  # a probe kind may share the thing's name
+            self.assertNotIn('"%s"' % item["label"], src,
+                             "label hardcoded in runner: %s"
+                             % item["label"])
+
+
+class TestFixtureRun(FixtureCase):
+    def test_fixture_grades_clean_47(self):
+        rc, data = self.plugin_run()
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(data["items"]), 47)
+        self.assertEqual(data["counts"], {
+            "PASS": 40, "OPTIONAL": 1, "MANUAL": 6})
+        self.assertEqual(data["manifestSource"], "seed")
+
+    def test_parity_with_skill_checker(self):
+        prc, plugin = self.plugin_run()
+        src, skill = self.skill_run()
+        self.assertEqual(prc, src)
+        mine = [(i["sectionTitle"], i["label"], i["grade"])
+                for i in plugin["items"]]
+        theirs = [(i["section"], i["label"], i["grade"])
+                  for i in skill["items"]]
+        self.assertEqual(mine, theirs)
+
+    def test_receipt_absent_stated(self):
+        _rc, data = self.plugin_run()
+        self.assertIn("absent", data["memReceipt"])
+
+    def test_receipt_written_with_stub_writer(self):
+        log = os.path.join(self.tmp, "mem-add.log")
+        stub = os.path.join(self.tmp, "mem-add-stub")
+        with open(stub, "w") as fh:
+            fh.write("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %s\n"
+                     "echo '{\"id\": \"x\"}'\n" % log)
+        os.chmod(stub, 0o755)
+        _rc, data = self.plugin_run(
+            extra_env={"PREFLIGHT_MEM_ADD": stub})
+        self.assertIn("written", data["memReceipt"])
+        text = open(log).read()
+        self.assertIn("--kind panel", text)
+        self.assertIn("--source somacomarchy.preflight", text)
+        self.assertIn('"surface": "preflight"', text
+                      .replace('\\"', '"'))
+
+
+class TestSelection(FixtureCase):
+    def set_state(self, key, value):
+        rc, out, _ = run([os.path.join(BIN, "preflight-state"),
+                          "set", key, value], self.env)
+        self.assertEqual(rc, 0, out)
+        return json.loads(out)
+
+    def test_selection_persists_and_probe_follows(self):
+        state = self.set_state("selectedChecks",
+                               '["git", "jq"]')
+        self.assertEqual(state["selectedChecks"], ["git", "jq"])
+        rc, out, _ = run([os.path.join(BIN, "preflight-probe")],
+                         self.env)
+        self.assertEqual(rc, 0)
+        status = json.loads(out)
+        flags = {}
+        for sec in status["checkSections"]:
+            for item in sec["items"]:
+                flags[item["id"]] = item["selected"]
+        self.assertTrue(flags["git"])
+        self.assertTrue(flags["jq"])
+        self.assertFalse(flags["omarchy-cli"])
+        self.set_state("selectedChecks", "all")
+        rc, out, _ = run([os.path.join(BIN, "preflight-probe")],
+                         self.env)
+        flags = {}
+        for sec in json.loads(out)["checkSections"]:
+            for item in sec["items"]:
+                flags[item["id"]] = item["selected"]
+        self.assertTrue(all(flags.values()))
+
+    def test_unchecked_required_does_not_fail_run(self):
+        # Break the box: remove the omarchy stub so omarchy-cli
+        # grades MISSING in a full run.
+        os.unlink(os.path.join(self.bindir, "omarchy"))
+        try:
+            rc, data = self.plugin_run(args=("--json", "--all"))
+            self.assertEqual(rc, 1)
+            grades = {i["id"]: i["grade"] for i in data["items"]}
+            self.assertEqual(grades["omarchy-cli"], "MISSING")
+            # Now persist a selection without it: it must not
+            # run, and the run must pass.
+            manifest, _ = lib.load_manifest()
+            keep = [it["id"] for it in manifest["items"]
+                    if it["id"] != "omarchy-cli"]
+            self.set_state("selectedChecks", json.dumps(keep))
+            rc, data = self.plugin_run()
+            self.assertEqual(rc, 0)
+            self.assertNotIn("omarchy-cli",
+                             data["selectedItems"])
+            self.assertNotIn("omarchy CLI",
+                             [i["label"] for i in data["items"]])
+        finally:
+            stub = os.path.join(self.bindir, "omarchy")
+            with open(stub, "w") as fh:
+                fh.write("#!/bin/sh\nexit 0\n")
+            os.chmod(stub, 0o755)
+            self.set_state("selectedChecks", "all")
+
+
+class TestManifestEditing(FixtureCase):
+    def seed_hash(self):
+        return hashlib.sha256(open(
+            os.path.join(TREE, "checks.json"), "rb").read()
+        ).hexdigest()
+
+    def manifest(self, *args):
+        rc, out, _ = run([os.path.join(BIN, "preflight-manifest"),
+                          *args], self.env)
+        return rc, json.loads(out)
+
+    def test_add_remove_reset_override(self):
+        before = self.seed_hash()
+        stub = os.path.join(self.bindir, "frobnicator")
+        with open(stub, "w") as fh:
+            fh.write("#!/bin/sh\nexit 0\n")
+        os.chmod(stub, 0o755)
+        rc, out = self.manifest(
+            "add", "--label", "frobnicator CLI", "--section",
+            "tools", "--kind", "which", "--target", "frobnicator",
+            "--grade-class", "required", "--remedy",
+            "Install the frobnicator.", "--source", "test record")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["added"]["id"], "frobnicator-cli")
+        # The override is in force and the runner obeys it.
+        rc, data = self.plugin_run()
+        self.assertEqual(data["manifestSource"], "override")
+        self.assertEqual(data["manifestItems"], 41)
+        self.assertEqual(len(data["items"]), 48)
+        grades = {i["id"]: i["grade"] for i in data["items"]}
+        self.assertEqual(grades["frobnicator-cli"], "PASS")
+        # Remove restores the count; reset restores the seed.
+        rc, out = self.manifest("remove", "--id", "frobnicator-cli")
+        self.assertEqual(rc, 0)
+        rc, data = self.plugin_run()
+        self.assertEqual(data["manifestItems"], 40)
+        rc, out = self.manifest("reset")
+        self.assertEqual(rc, 0)
+        rc, data = self.plugin_run()
+        self.assertEqual(data["manifestSource"], "seed")
+        self.assertEqual(self.seed_hash(), before)
+
+    def test_add_refuses_bad_input(self):
+        rc, out = self.manifest(
+            "add", "--label", "bad port", "--section", "tools",
+            "--kind", "tcp", "--target", "notaport",
+            "--grade-class", "required")
+        self.assertEqual(rc, 2)
+        self.assertIn("error", out)
+        rc, out = self.manifest("remove", "--id", "no-such-item")
+        self.assertEqual(rc, 2)
+        self.manifest("reset")
+
+
+class TestVmParity(unittest.TestCase):
+    def test_parity_on_this_machine(self):
+        tmp = tempfile.mkdtemp(prefix="preflight-vm-")
+        try:
+            env = base_env({"PREFLIGHT_STATE_DIR": tmp})
+            prc, pout, _ = run([os.path.join(BIN, "preflight-run"),
+                                "--json"], env)
+            src, sout, _ = run([sys.executable, SKILL_CHECKER,
+                                "--json"], env)
+            self.assertEqual(prc, src)
+            plugin = json.loads(pout)
+            skill = json.loads(sout)
+            mine = [(i["sectionTitle"], i["label"], i["grade"])
+                    for i in plugin["items"]]
+            theirs = [(i["section"], i["label"], i["grade"])
+                      for i in skill["items"]]
+            self.assertEqual(mine, theirs)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestUpdateCheck(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="preflight-update-")
+        self.repo = os.path.join(self.tmp, "repo")
+        self.state = os.path.join(self.tmp, "state")
+        self.plugins = os.path.join(self.tmp, "plugins")
+        os.makedirs(self.repo)
+        os.makedirs(self.plugins)
+        run(["git", "init", "--quiet", self.repo], base_env())
+        run(["git", "-C", self.repo, "config", "user.email",
+             "t@t"], base_env())
+        run(["git", "-C", self.repo, "config", "user.name", "t"],
+            base_env())
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def set_repo_version(self, version):
+        with open(os.path.join(self.repo, "manifest.json"),
+                  "w") as fh:
+            json.dump({"id": "somacomarchy.preflight",
+                       "version": version}, fh)
+        run(["git", "-C", self.repo, "add", "-A"], base_env())
+        run(["git", "-C", self.repo, "commit", "--quiet", "-m",
+             "v%s" % version], base_env())
+
+    def check(self, repo=None, raw=None):
+        env = base_env({
+            "PREFLIGHT_STATE_DIR": self.state,
+            "PREFLIGHT_PLUGINS_DIR": self.plugins,
+            "PREFLIGHT_REPO_URL": repo or self.repo,
+            "PREFLIGHT_UPDATE_RAW_URL":
+                raw or ("file://" + os.path.join(
+                    self.repo, "manifest.json")),
+        })
+        rc, out, _ = run([os.path.join(
+            BIN, "preflight-update-check")], env)
+        self.assertEqual(rc, 0, out)
+        return json.loads(out)
+
+    def test_available_current_ahead_unknown(self):
+        self.set_repo_version("0.2.0")
+        self.assertEqual(self.check()["state"], "available")
+        self.set_repo_version("0.1.0")
+        self.assertEqual(self.check()["state"], "current")
+        self.set_repo_version("0.0.9")
+        out = self.check()
+        self.assertEqual(out["state"], "ahead")
+        self.assertFalse(out["plugin"]["updateAvailable"])
+        out = self.check(repo=os.path.join(self.tmp, "nope"),
+                         raw="file:///nonexistent/manifest.json")
+        self.assertEqual(out["state"], "unknown")
+        self.assertTrue(out["plugin"]["reason"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

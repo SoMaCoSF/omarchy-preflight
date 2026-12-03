@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+# Ghost Catalog: SOM-DOC-11044 | somacomarchy.preflight | SoMaCoSF
+"""somacomarchy.preflight probe: print ONE JSON status object
+for the panel (identity, settings, the manifest in force with
+per-item selection, the last run, the persisted update check,
+footprint, records, verdicts).
+
+Everything is read from real surfaces — the manifest files, this
+plugin's state dir, the persisted check — and the QML never
+invents state: a field this script could not read stays null and
+the panel says so. Exit code is always 0 on handled paths;
+failures are fields in the JSON.
+
+Usage: preflight-probe
+"""
+
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import preflightlib as lib  # noqa: E402
+
+
+def main(argv):
+    try:
+        status = lib.build_status()
+    except lib.ManifestError as exc:
+        status = {"error": str(exc)}
+    print(json.dumps(status, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

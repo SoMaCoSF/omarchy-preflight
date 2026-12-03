@@ -1,0 +1,1236 @@
+// Ghost Catalog: SOM-DOC-11044 | somacomarchy.preflight | SoMaCoSF
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+
+// somacomarchy.preflight panel: the fleet box checker as a
+// panel (founder order 2026-12-02: the preflight should be in a
+// repo, as a plugin, with a checkbox selector, and a check
+// manifest anyone can modify from the panel).
+//
+// The checklist is DATA: checks.json ships in this tree as the
+// seed; the panel's Manifest tab edits the operator's override
+// in this plugin's state dir through bin/preflight-manifest —
+// the seed is never rewritten, and Reset deletes the override.
+// No item is hardcoded in the runner (bin/preflightlib.py holds
+// probe logic only), and no file is edited by hand anywhere in
+// this panel: settings, selection, and manifest all move
+// through the panel's own verbs (founder panel-editing law).
+//
+// Tabs (the plugin panel law's organizing grammar):
+//   Checks    the selector — a checkbox per item, all/none per
+//             section, persisted by bin/preflight-state; Run
+//             executes exactly the selected set.
+//   Results   the last run, item by item, with counts and the
+//             run's memory-receipt state stated.
+//   Manifest  the manifest in force: add an item, remove an
+//             item, reset to the shipped seed.
+//   State     ST1–ST5 from bin/preflight-probe, plus the
+//             in-panel Update button of the fleet update
+//             contract (SOM-DOC-11016) against this plugin's
+//             own repo — check, snapshot, install, one verdict;
+//             a build ahead of the published one is never
+//             overwritten.
+//   Docs      the files this tree ships, read in-panel as
+//             plain text (DC1–DC4).
+//
+// The checker is read-only toward the box: it installs
+// nothing, starts nothing, and writes only inside this
+// plugin's state dir, plus one imbuuid-mem receipt per run
+// when the mem plugin is present (absence stated, never a
+// failure). Grades are the skill's (SOM-DOC-11036): PASS /
+// MISSING / OPTIONAL / UNKNOWN / MANUAL.
+Item {
+  id: root
+
+  property var settings: ({})
+
+  // Host-injected by the panel Loader (shell.pluginShellFor
+  // facade): summon/hide/toggle scoped to this plugin.
+  property var shell: null
+  property bool closingFromHost: false
+
+  readonly property bool opened: window.visible
+  property string notice: ""
+
+  readonly property string pluginDir: {
+    var url = String(Qt.resolvedUrl("."))
+    return url.replace(/^file:\/\//, "")
+  }
+  readonly property string statePath: pluginDir + "bin/preflight-state"
+  readonly property string runPath: pluginDir + "bin/preflight-run"
+  readonly property string manifestPath: pluginDir + "bin/preflight-manifest"
+  readonly property string docsPath: pluginDir + "bin/preflight-docs"
+  readonly property string updateCheckPath: pluginDir + "bin/preflight-update-check"
+  readonly property string updatePath: pluginDir + "bin/preflight-update"
+  readonly property string restartPath: pluginDir + "bin/preflight-restart"
+
+  property bool settingsLoaded: false
+  property bool expanded: false
+  property string activeTab: "checks"
+
+  // Run / update / manifest operation state.
+  property bool running: false
+  property bool checking: false
+  property bool updating: false
+  property bool manifestBusy: false
+  property string lastVerdict: ""
+  property string manifestNote: ""
+
+  // Docs seat state.
+  property var docsList: []
+  property string docName: ""
+  property string docText: ""
+
+  // Manifest add-form state.
+  property string formKind: "which"
+  property string formClass: "required"
+
+  function open(payloadJson) {
+    window.visible = true
+    probe.refresh()
+  }
+
+  function close() {
+    closingFromHost = true
+    window.visible = false
+    closingFromHost = false
+  }
+
+  function requestClose() {
+    if (shell && typeof shell.hide === "function")
+      shell.hide("somacomarchy.preflight")
+    else window.visible = false
+  }
+
+  function applySettings() {
+    if (settingsLoaded || !probe.settings) return
+    settingsLoaded = true
+    expanded = probe.expanded
+    activeTab = probe.activeTab
+    if (activeTab === "docs" && docsList.length === 0) loadDocsList()
+  }
+
+  function saveSetting(key, value) {
+    stateProcess.command = [statePath, "set", key, String(value)]
+    stateProcess.running = true
+  }
+
+  function setTab(name) {
+    if (root.activeTab === name) return
+    root.activeTab = name
+    root.saveSetting("activeTab", name)
+    if (name === "docs" && root.docsList.length === 0) loadDocsList()
+  }
+
+  // ---- selection ------------------------------------------------
+
+  function selectedIds() {
+    // The effective selection as a set of ids, from the probe's
+    // per-item flags (null selection in state = all selected,
+    // which the probe already expands into the flags).
+    var ids = []
+    for (var s = 0; s < probe.checkSections.length; s++) {
+      var items = probe.checkSections[s].items || []
+      for (var i = 0; i < items.length; i++)
+        if (items[i].selected) ids.push(items[i].id)
+    }
+    return ids
+  }
+
+  function allIds() {
+    var ids = []
+    for (var s = 0; s < probe.checkSections.length; s++) {
+      var items = probe.checkSections[s].items || []
+      for (var i = 0; i < items.length; i++) ids.push(items[i].id)
+    }
+    return ids
+  }
+
+  function saveSelection(ids) {
+    var all = allIds()
+    if (ids.length === all.length)
+      saveSetting("selectedChecks", "all")
+    else
+      saveSetting("selectedChecks", JSON.stringify(ids))
+  }
+
+  function toggleItem(id, on) {
+    var ids = selectedIds()
+    var next = []
+    for (var i = 0; i < ids.length; i++)
+      if (ids[i] !== id) next.push(ids[i])
+    if (on) next.push(id)
+    saveSelection(next)
+  }
+
+  function setSection(section, on) {
+    var ids = selectedIds()
+    var inSection = {}
+    var items = section.items || []
+    for (var i = 0; i < items.length; i++) inSection[items[i].id] = true
+    var next = []
+    for (var j = 0; j < ids.length; j++)
+      if (!inSection[ids[j]]) next.push(ids[j])
+    if (on)
+      for (var k = 0; k < items.length; k++) next.push(items[k].id)
+    saveSelection(next)
+  }
+
+  // ---- operations -------------------------------------------------
+
+  function runChecks() {
+    if (running) return
+    running = true
+    root.lastVerdict = ""
+    runProcess.running = true
+  }
+
+  function checkUpdate() {
+    if (checking || updating) return
+    checking = true
+    updateCheckProcess.running = true
+  }
+
+  function applyUpdate() {
+    if (updating || checking) return
+    updating = true
+    root.lastVerdict = ""
+    updateProcess.running = true
+  }
+
+  function restartShell() {
+    restartProcess.running = true
+  }
+
+  function manifestAdd() {
+    if (manifestBusy) return
+    if (!addLabel.text || !addTarget.text) {
+      root.manifestNote = "an item needs a label and a target"
+      return
+    }
+    manifestBusy = true
+    root.manifestNote = ""
+    manifestProcess.command = [manifestPath, "add",
+      "--label", addLabel.text,
+      "--section", addSection.text || "Operator checks",
+      "--kind", root.formKind,
+      "--target", addTarget.text,
+      "--grade-class", root.formClass,
+      "--remedy", addRemedy.text || "",
+      "--source", addSource.text || ""]
+    manifestProcess.running = true
+  }
+
+  function manifestRemove(id) {
+    if (manifestBusy) return
+    manifestBusy = true
+    root.manifestNote = ""
+    manifestProcess.command = [manifestPath, "remove", "--id", id]
+    manifestProcess.running = true
+  }
+
+  function manifestReset() {
+    if (manifestBusy) return
+    manifestBusy = true
+    root.manifestNote = ""
+    manifestProcess.command = [manifestPath, "reset"]
+    manifestProcess.running = true
+  }
+
+  function loadDocsList() {
+    docsListProcess.running = true
+  }
+
+  function readDoc(name) {
+    root.docName = name
+    root.docText = "reading…"
+    docsReadProcess.command = [docsPath, "read", name]
+    docsReadProcess.running = true
+  }
+
+  function gradeColor(grade) {
+    if (grade === "PASS") return "#7fb069"
+    if (grade === "MISSING") return "#c0392b"
+    if (grade === "UNKNOWN") return "#C9A227"
+    return Qt.darker(Color.foreground, 1.4)
+  }
+
+  function countsText(run) {
+    if (!run || !run.counts) return ""
+    var parts = []
+    var order = ["PASS", "MISSING", "OPTIONAL", "UNKNOWN", "MANUAL"]
+    for (var i = 0; i < order.length; i++)
+      if (run.counts[order[i]]) parts.push(order[i] + " " + run.counts[order[i]])
+    return parts.join(" · ")
+  }
+
+  function updateStateText() {
+    var u = probe.update
+    if (!u || !u.plugin) return "no check has run yet — Check grades this plugin against its repo"
+    var p = u.plugin
+    if (p.state === "current")
+      return "current — installed " + (p.current || "?") + " is the published build"
+    if (p.state === "available")
+      return "update available — installed " + (p.current || "?")
+        + ", published " + (p.latest || "?")
+    if (p.state === "ahead")
+      return "ahead — installed " + (p.current || "?")
+        + " is newer than the published " + (p.latest || "?")
+        + "; an update is never offered for a build ahead"
+    return "unknown — " + (p.reason || "the update state could not be graded")
+  }
+
+  Probe {
+    id: probe
+    intervalSec: 60
+    onStatusChanged: root.applySettings()
+  }
+
+  Process {
+    id: stateProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: probe.refresh()
+    }
+  }
+
+  Process {
+    id: runProcess
+    running: false
+    command: [root.runPath, "--json"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.running = false
+        var ok = false
+        try {
+          var parsed = JSON.parse(String(text || ""))
+          ok = parsed && !parsed.error
+          root.lastVerdict = ok
+            ? String(parsed.verdict || "")
+            : String((parsed && parsed.error) || "the run returned no readable result")
+        } catch (e) {
+          root.lastVerdict = "the run returned no readable result"
+        }
+        probe.refresh()
+        if (ok) root.setTab("results")
+      }
+    }
+  }
+
+  Process {
+    id: updateCheckProcess
+    running: false
+    command: [root.updateCheckPath]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.checking = false
+        probe.refresh()
+      }
+    }
+  }
+
+  Process {
+    id: updateProcess
+    running: false
+    command: [root.updatePath]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.updating = false
+        var lines = String(text || "").split("\n")
+        var verdict = ""
+        for (var i = lines.length - 1; i >= 0; i--) {
+          if (lines[i].indexOf("verdict:") === 0) {
+            verdict = lines[i].substring("verdict:".length).trim()
+            break
+          }
+        }
+        root.lastVerdict = verdict !== "" ? verdict
+          : "the update ended without a verdict — see the plugin state log"
+        probe.refresh()
+      }
+    }
+  }
+
+  Process {
+    id: manifestProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.manifestBusy = false
+        try {
+          var parsed = JSON.parse(String(text || ""))
+          if (parsed && parsed.error)
+            root.manifestNote = String(parsed.error)
+          else if (parsed && parsed.added)
+            root.manifestNote = "added " + parsed.added.id
+              + " — the override in the state dir now serves the checklist"
+          else if (parsed && parsed.removed)
+            root.manifestNote = "removed " + parsed.removed
+          else if (parsed && parsed.reset !== undefined)
+            root.manifestNote = parsed.reset
+              ? "override deleted — the shipped seed serves again"
+              : "no override existed — the shipped seed already serves"
+        } catch (e) {
+          root.manifestNote = "the manifest verb returned no readable result"
+        }
+        probe.refresh()
+      }
+    }
+  }
+
+  Process {
+    id: restartProcess
+    running: false
+    command: [root.restartPath]
+    stdout: StdioCollector { waitForEnd: true }
+  }
+
+  Process {
+    id: docsListProcess
+    running: false
+    command: [root.docsPath, "list"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var parsed = JSON.parse(String(text || ""))
+          root.docsList = (parsed && parsed.docs) || []
+        } catch (e) {
+          root.docsList = []
+        }
+      }
+    }
+  }
+
+  Process {
+    id: docsReadProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.docText = String(text || "")
+    }
+  }
+
+  FloatingWindow {
+    id: window
+    title: "Preflight"
+    color: Color.popups.background
+    implicitWidth: Math.min(root.expanded ? 940 : 700,
+      Screen.width > 0 ? Screen.width - 40 : 700)
+    implicitHeight: Math.min(root.expanded ? 980 : 760,
+      Screen.height > 0 ? Screen.height - 60 : 760)
+    visible: false
+
+    onVisibleChanged: {
+      if (!visible && !root.closingFromHost) root.requestClose()
+    }
+
+    Rectangle {
+      anchors.fill: parent
+      color: Color.popups.background
+      radius: Style.cornerRadius
+      focus: true
+      Keys.onEscapePressed: root.requestClose()
+
+      Flickable {
+        id: flick
+        anchors.fill: parent
+        anchors.margins: Style.space(16)
+        contentWidth: width
+        contentHeight: panelCol.implicitHeight
+        clip: true
+        interactive: contentHeight > height
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        ColumnLayout {
+          id: panelCol
+          width: flick.width
+          spacing: Style.space(10)
+
+          // ---- header chrome (stays above the tab bar) ----
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+
+            Canvas {
+              id: hexMark
+              width: 22
+              height: 22
+              property bool live: probe.lastRun
+                && !(probe.lastRun.counts && probe.lastRun.counts.MISSING)
+              onLiveChanged: requestPaint()
+              onPaint: {
+                var ctx = getContext("2d")
+                ctx.reset()
+                var w = width, h = height, cx = w / 2, cy = h / 2
+                var r = Math.min(w, h) / 2 - 1
+                ctx.beginPath()
+                for (var i = 0; i < 6; i++) {
+                  var a = Math.PI / 3 * i - Math.PI / 2
+                  var x = cx + r * Math.cos(a), y = cy + r * Math.sin(a)
+                  if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y)
+                }
+                ctx.closePath()
+                ctx.fillStyle = live ? "#C9A227"
+                  : Qt.darker(Color.foreground, 1.8)
+                ctx.fill()
+              }
+            }
+
+            Text {
+              text: "Preflight"
+              color: Color.foreground
+              font.pixelSize: Style.font.title || Style.font.body
+              font.bold: true
+            }
+
+            Text {
+              Layout.fillWidth: true
+              text: probe.manifestInfo
+                ? (probe.manifestInfo.items + " checks · manifest: "
+                   + probe.manifestInfo.source
+                   + (probe.lastRun
+                      ? " · last run: " + root.countsText(probe.lastRun)
+                      : " · no run yet"))
+                : "checking…"
+              color: Qt.darker(Color.foreground, 1.5)
+              font.pixelSize: Style.font.caption
+            }
+
+            Button {
+              text: root.expanded ? "Shrink" : "Expand"
+              onClicked: {
+                root.expanded = !root.expanded
+                root.saveSetting("expanded", root.expanded)
+              }
+            }
+          }
+
+          Text {
+            Layout.fillWidth: true
+            text: "The fleet box checker. The checklist is data: pick what runs "
+              + "on the Checks tab, edit what the checker checks on the Manifest "
+              + "tab. Nothing here installs or starts anything."
+            color: Qt.darker(Color.foreground, 1.4)
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+          }
+
+          // ---- tab bar ----
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(4)
+
+            Button {
+              text: "Checks"
+              font.bold: root.activeTab === "checks"
+              onClicked: root.setTab("checks")
+            }
+            Button {
+              text: "Results"
+              font.bold: root.activeTab === "results"
+              onClicked: root.setTab("results")
+            }
+            Button {
+              text: "Manifest"
+              font.bold: root.activeTab === "manifest"
+              onClicked: root.setTab("manifest")
+            }
+            Button {
+              text: "State"
+              font.bold: root.activeTab === "state"
+              onClicked: root.setTab("state")
+            }
+            Button {
+              text: "Docs"
+              font.bold: root.activeTab === "docs"
+              onClicked: root.setTab("docs")
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Button {
+              text: root.running ? "Running…" : "Run checks"
+              enabled: !root.running
+              onClicked: root.runChecks()
+            }
+          }
+
+          // ================= Checks tab =================
+          ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+            visible: root.activeTab === "checks"
+
+            Text {
+              Layout.fillWidth: true
+              visible: !!root.lastVerdict
+              text: root.lastVerdict
+              color: Qt.darker(Color.foreground, 1.3)
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+            }
+
+            Repeater {
+              model: probe.checkSections
+
+              delegate: GroupBox {
+                Layout.fillWidth: true
+                title: String(modelData.title || modelData.id || "")
+
+                ColumnLayout {
+                  anchors.fill: parent
+                  spacing: Style.space(2)
+
+                  RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Style.space(6)
+
+                    Text {
+                      Layout.fillWidth: true
+                      text: (modelData.items || []).length + " items"
+                      color: Qt.darker(Color.foreground, 1.5)
+                      font.pixelSize: Style.font.caption
+                    }
+                    Button {
+                      text: "All"
+                      onClicked: root.setSection(modelData, true)
+                    }
+                    Button {
+                      text: "None"
+                      onClicked: root.setSection(modelData, false)
+                    }
+                  }
+
+                  Repeater {
+                    model: modelData.items || []
+
+                    delegate: RowLayout {
+                      Layout.fillWidth: true
+                      spacing: Style.space(6)
+
+                      CheckBox {
+                        checked: !!modelData.selected
+                        onClicked: root.toggleItem(
+                          String(modelData.id), checked)
+                      }
+                      Text {
+                        Layout.fillWidth: true
+                        text: String(modelData.label || modelData.id || "")
+                        color: Color.foreground
+                        font.pixelSize: Style.font.body
+                        wrapMode: Text.Wrap
+                      }
+                      Text {
+                        text: String(modelData.gradeClass || "")
+                          + " · " + String(modelData.probeKind || "")
+                        color: Qt.darker(Color.foreground, 1.6)
+                        font.pixelSize: Style.font.caption
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            Text {
+              Layout.fillWidth: true
+              text: "Run executes exactly the ticked set. An unticked item does "
+                + "not run and cannot fail the run. The selection is this "
+                + "panel's own setting, persisted by its state verb."
+              color: Qt.darker(Color.foreground, 1.5)
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+            }
+          }
+
+          // ================= Results tab =================
+          ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+            visible: root.activeTab === "results"
+
+            GroupBox {
+              Layout.fillWidth: true
+              title: "Last run"
+              visible: !!probe.lastRun
+
+              ColumnLayout {
+                anchors.fill: parent
+                spacing: Style.space(4)
+
+                Text {
+                  Layout.fillWidth: true
+                  text: probe.lastRun
+                    ? String(probe.lastRun.verdict || "")
+                    : ""
+                  color: Color.foreground
+                  font.pixelSize: Style.font.body
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  Layout.fillWidth: true
+                  text: probe.lastRun
+                    ? (root.countsText(probe.lastRun)
+                       + " · " + String(probe.lastRun.checkedAt || "")
+                       + " · manifest: "
+                       + String(probe.lastRun.manifestSource || ""))
+                    : ""
+                  color: Qt.darker(Color.foreground, 1.4)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  Layout.fillWidth: true
+                  text: probe.lastRun
+                    ? ("memory receipt: "
+                       + String(probe.lastRun.memReceipt || "not stated"))
+                    : ""
+                  color: Qt.darker(Color.foreground, 1.4)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+              }
+            }
+
+            Text {
+              Layout.fillWidth: true
+              visible: !probe.lastRun
+              text: "No run yet. Tick the checks on the Checks tab and press Run checks."
+              color: Qt.darker(Color.foreground, 1.5)
+              font.pixelSize: Style.font.body
+              wrapMode: Text.Wrap
+            }
+
+            Repeater {
+              model: probe.lastRun && probe.lastRun.items
+                ? probe.lastRun.items : []
+
+              delegate: ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Style.space(1)
+
+                RowLayout {
+                  Layout.fillWidth: true
+                  spacing: Style.space(6)
+
+                  Text {
+                    text: String(modelData.grade || "")
+                    color: root.gradeColor(String(modelData.grade || ""))
+                    font.pixelSize: Style.font.body
+                    font.bold: true
+                    Layout.preferredWidth: 92
+                  }
+                  Text {
+                    Layout.fillWidth: true
+                    text: String(modelData.label || "")
+                    color: Color.foreground
+                    font.pixelSize: Style.font.body
+                    wrapMode: Text.Wrap
+                  }
+                }
+                Text {
+                  Layout.fillWidth: true
+                  visible: !!modelData.detail
+                  text: String(modelData.detail || "")
+                  color: Qt.darker(Color.foreground, 1.4)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  Layout.fillWidth: true
+                  visible: !!modelData.remedy
+                  text: "remedy: " + String(modelData.remedy || "")
+                  color: Qt.darker(Color.foreground, 1.4)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+              }
+            }
+          }
+
+          // ================= Manifest tab =================
+          ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+            visible: root.activeTab === "manifest"
+
+            GroupBox {
+              Layout.fillWidth: true
+              title: "Manifest in force"
+
+              ColumnLayout {
+                anchors.fill: parent
+                spacing: Style.space(4)
+
+                Text {
+                  Layout.fillWidth: true
+                  text: probe.manifestInfo
+                    ? ("source: " + probe.manifestInfo.source
+                       + " · " + probe.manifestInfo.items + " items in force"
+                       + " · the shipped seed carries "
+                       + probe.manifestInfo.seedItems + " items")
+                    : "reading…"
+                  color: Color.foreground
+                  font.pixelSize: Style.font.body
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  Layout.fillWidth: true
+                  text: "Edits write the operator's override in this plugin's "
+                    + "state dir. The shipped seed in the plugin tree is never "
+                    + "rewritten; Reset deletes the override and the seed "
+                    + "serves again."
+                  color: Qt.darker(Color.foreground, 1.4)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+                RowLayout {
+                  spacing: Style.space(6)
+                  Button {
+                    text: "Reset to shipped seed"
+                    enabled: !root.manifestBusy
+                      && probe.manifestInfo
+                      && probe.manifestInfo.source === "override"
+                    onClicked: root.manifestReset()
+                  }
+                  Text {
+                    Layout.fillWidth: true
+                    visible: !!root.manifestNote
+                    text: root.manifestNote
+                    color: Qt.darker(Color.foreground, 1.3)
+                    font.pixelSize: Style.font.caption
+                    wrapMode: Text.Wrap
+                  }
+                }
+              }
+            }
+
+            GroupBox {
+              Layout.fillWidth: true
+              title: "Add a check"
+
+              ColumnLayout {
+                anchors.fill: parent
+                spacing: Style.space(4)
+
+                TextField {
+                  id: addLabel
+                  Layout.fillWidth: true
+                  placeholderText: "Label — e.g. my tool CLI"
+                }
+                TextField {
+                  id: addTarget
+                  Layout.fillWidth: true
+                  placeholderText: "Target — binary name, command line, path, port, or module"
+                }
+                TextField {
+                  id: addSection
+                  Layout.fillWidth: true
+                  placeholderText: "Section — an existing section id, or a new section title"
+                }
+                RowLayout {
+                  Layout.fillWidth: true
+                  spacing: Style.space(4)
+                  Text {
+                    text: "Probe:"
+                    color: Qt.darker(Color.foreground, 1.4)
+                    font.pixelSize: Style.font.caption
+                  }
+                  Repeater {
+                    model: ["which", "cmd", "file", "dir", "tcp",
+                            "python-module", "manual"]
+                    delegate: Button {
+                      text: modelData
+                      font.bold: root.formKind === modelData
+                      onClicked: root.formKind = modelData
+                    }
+                  }
+                }
+                RowLayout {
+                  Layout.fillWidth: true
+                  spacing: Style.space(4)
+                  Text {
+                    text: "Class:"
+                    color: Qt.darker(Color.foreground, 1.4)
+                    font.pixelSize: Style.font.caption
+                  }
+                  Repeater {
+                    model: ["required", "optional", "manual"]
+                    delegate: Button {
+                      text: modelData
+                      font.bold: root.formClass === modelData
+                      onClicked: root.formClass = modelData
+                    }
+                  }
+                }
+                TextField {
+                  id: addRemedy
+                  Layout.fillWidth: true
+                  placeholderText: "Remedy (optional) — what fixes a miss"
+                }
+                TextField {
+                  id: addSource
+                  Layout.fillWidth: true
+                  placeholderText: "Source (optional) — the record this check comes from"
+                }
+                Button {
+                  text: root.manifestBusy ? "Working…" : "Add check"
+                  enabled: !root.manifestBusy
+                  onClicked: root.manifestAdd()
+                }
+                Text {
+                  Layout.fillWidth: true
+                  text: "For a manual check the target is the instruction text "
+                    + "itself; it is listed, never graded. Fleet composite "
+                    + "probes (the fleet index, the serve port file, the "
+                    + "aliases block) are seed vocabulary and cannot be "
+                    + "added from this form."
+                  color: Qt.darker(Color.foreground, 1.5)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+              }
+            }
+
+            GroupBox {
+              Layout.fillWidth: true
+              title: "Items in force"
+
+              ColumnLayout {
+                anchors.fill: parent
+                spacing: Style.space(2)
+
+                Repeater {
+                  model: probe.checkSections
+
+                  delegate: ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Style.space(1)
+
+                    Text {
+                      text: String(modelData.title || "")
+                      color: Qt.darker(Color.foreground, 1.3)
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                    }
+                    Repeater {
+                      model: modelData.items || []
+
+                      delegate: RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Style.space(6)
+
+                        Text {
+                          Layout.fillWidth: true
+                          text: String(modelData.label || "")
+                            + "  ·  " + String(modelData.id || "")
+                          color: Color.foreground
+                          font.pixelSize: Style.font.caption
+                          wrapMode: Text.Wrap
+                        }
+                        Button {
+                          text: "Remove"
+                          enabled: !root.manifestBusy
+                          onClicked: root.manifestRemove(
+                            String(modelData.id))
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // ================= State tab =================
+          ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+            visible: root.activeTab === "state"
+
+            GroupBox {
+              Layout.fillWidth: true
+              title: "Identity"
+
+              ColumnLayout {
+                anchors.fill: parent
+                spacing: Style.space(2)
+
+                Text {
+                  Layout.fillWidth: true
+                  text: (probe.plugin.id || "somacomarchy.preflight")
+                    + " · version " + (probe.plugin.version || "?")
+                  color: Color.foreground
+                  font.pixelSize: Style.font.body
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  Layout.fillWidth: true
+                  text: "repo: " + (probe.plugin.repo || "")
+                  color: Qt.darker(Color.foreground, 1.4)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+              }
+            }
+
+            GroupBox {
+              Layout.fillWidth: true
+              title: "Update — this plugin, from its own repo"
+
+              ColumnLayout {
+                anchors.fill: parent
+                spacing: Style.space(4)
+
+                Text {
+                  Layout.fillWidth: true
+                  text: root.updateStateText()
+                  color: Color.foreground
+                  font.pixelSize: Style.font.body
+                  wrapMode: Text.Wrap
+                }
+                RowLayout {
+                  spacing: Style.space(6)
+
+                  Button {
+                    text: root.checking ? "Checking…" : "Check"
+                    enabled: !root.checking && !root.updating
+                    onClicked: root.checkUpdate()
+                  }
+                  Button {
+                    text: root.updating ? "Updating…" : "Update"
+                    enabled: !root.updating && !root.checking
+                      && probe.update && probe.update.plugin
+                      && probe.update.plugin.state === "available"
+                    onClicked: root.applyUpdate()
+                  }
+                  Button {
+                    text: "Restart shell"
+                    onClicked: root.restartShell()
+                  }
+                }
+                Text {
+                  Layout.fillWidth: true
+                  visible: !!root.lastVerdict
+                  text: root.lastVerdict
+                  color: Qt.darker(Color.foreground, 1.3)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  Layout.fillWidth: true
+                  text: "The check grades from bytes: the published manifest is "
+                    + "believed only when the cloned repo agrees. A build ahead "
+                    + "of the published one is a fact, never an update offer."
+                  color: Qt.darker(Color.foreground, 1.5)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+              }
+            }
+
+            GroupBox {
+              Layout.fillWidth: true
+              title: "Health — what this panel owns"
+
+              ColumnLayout {
+                anchors.fill: parent
+                spacing: Style.space(2)
+
+                Text {
+                  Layout.fillWidth: true
+                  text: probe.manifestInfo
+                    ? ("manifest in force: " + probe.manifestInfo.source
+                       + " (" + probe.manifestInfo.items + " items, "
+                       + probe.manifestInfo.sections + " sections)")
+                    : "manifest unread"
+                  color: Color.foreground
+                  font.pixelSize: Style.font.body
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  Layout.fillWidth: true
+                  text: probe.lastRun
+                    ? ("last run: " + String(probe.lastRun.verdict || ""))
+                    : "no run yet — the checker has not graded this box from this panel"
+                  color: Color.foreground
+                  font.pixelSize: Style.font.body
+                  wrapMode: Text.Wrap
+                }
+              }
+            }
+
+            GroupBox {
+              Layout.fillWidth: true
+              title: "State footprint"
+
+              ColumnLayout {
+                anchors.fill: parent
+                spacing: Style.space(2)
+
+                Text {
+                  Layout.fillWidth: true
+                  text: probe.footprint
+                    ? (probe.footprint.stateDir + " · "
+                       + probe.footprint.bytes + " bytes")
+                    : "unread"
+                  color: Color.foreground
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+                Repeater {
+                  model: probe.footprint && probe.footprint.contents
+                    ? probe.footprint.contents : []
+
+                  delegate: Text {
+                    Layout.fillWidth: true
+                    text: String(modelData.name || "") + " — "
+                      + String(modelData.bytes || 0) + " bytes"
+                    color: Qt.darker(Color.foreground, 1.4)
+                    font.pixelSize: Style.font.caption
+                  }
+                }
+              }
+            }
+
+            GroupBox {
+              Layout.fillWidth: true
+              title: "Records"
+
+              ColumnLayout {
+                anchors.fill: parent
+                spacing: Style.space(2)
+
+                Text {
+                  Layout.fillWidth: true
+                  text: probe.records
+                    ? (probe.records.runs + " run(s) recorded in this "
+                       + "panel's state")
+                    : "unread"
+                  color: Color.foreground
+                  font.pixelSize: Style.font.body
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  Layout.fillWidth: true
+                  text: probe.records
+                    ? (probe.records.memWriter
+                       ? "imbuuid-mem writer found — each run receipts "
+                         + "one kind panel record (surface preflight)"
+                       : "imbuuid-mem not installed on this box — runs "
+                         + "leave no memory record, and say so")
+                    : ""
+                  color: Qt.darker(Color.foreground, 1.4)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+              }
+            }
+
+            GroupBox {
+              Layout.fillWidth: true
+              title: "Last verdicts"
+
+              ColumnLayout {
+                anchors.fill: parent
+                spacing: Style.space(2)
+
+                Repeater {
+                  model: probe.verdicts
+
+                  delegate: Text {
+                    Layout.fillWidth: true
+                    text: String(modelData || "")
+                    color: Qt.darker(Color.foreground, 1.3)
+                    font.pixelSize: Style.font.caption
+                    wrapMode: Text.Wrap
+                  }
+                }
+                Text {
+                  Layout.fillWidth: true
+                  visible: probe.verdicts.length === 0
+                  text: "none yet"
+                  color: Qt.darker(Color.foreground, 1.5)
+                  font.pixelSize: Style.font.caption
+                }
+              }
+            }
+          }
+
+          // ================= Docs tab =================
+          ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+            visible: root.activeTab === "docs"
+
+            RowLayout {
+              Layout.fillWidth: true
+              spacing: Style.space(6)
+
+              Repeater {
+                model: root.docsList
+
+                delegate: Button {
+                  text: String(modelData.name || "")
+                  font.bold: root.docName === String(modelData.name || "")
+                  onClicked: root.readDoc(String(modelData.name || ""))
+                }
+              }
+            }
+
+            Text {
+              Layout.fillWidth: true
+              visible: !!root.docName
+              text: root.docsList.length > 0
+                ? docGloss(root.docName)
+                : ""
+              color: Qt.darker(Color.foreground, 1.4)
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+            }
+
+            TextEdit {
+              Layout.fillWidth: true
+              Layout.preferredHeight: 520
+              visible: !!root.docName
+              text: root.docText
+              readOnly: true
+              wrapMode: TextEdit.Wrap
+              color: Color.foreground
+              font.pixelSize: Style.font.caption
+              selectByMouse: true
+            }
+
+            Text {
+              Layout.fillWidth: true
+              visible: !root.docName
+              text: "Pick a document. The panel reads the files this tree "
+                + "ships, as plain text — no rendered markdown, stated "
+                + "plainly rather than faked."
+              color: Qt.darker(Color.foreground, 1.5)
+              font.pixelSize: Style.font.body
+              wrapMode: Text.Wrap
+            }
+          }
+        }
+      }
+    }
+  }
+
+  function docGloss(name) {
+    for (var i = 0; i < root.docsList.length; i++)
+      if (root.docsList[i].name === name)
+        return String(root.docsList[i].gloss || "")
+    return ""
+  }
+}
