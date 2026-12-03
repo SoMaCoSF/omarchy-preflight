@@ -1905,3 +1905,20 @@ follows in the ship receipt below.
   INSTANTIATE under a real Qt runtime; layout, look
   and feel on the device remain the founder's box
   grade, as every wave before.
+
+Ship receipt (v0.4.5): feature commit `1f29240` on
+SoMaCoSF/omarchy-preflight main, verified by ls-remote.
+In-tree proof on the shipped bytes: 114/114 green
+(test_preflight + test_channel + the QML load gate;
+98 at v0.4.4 — the delta is the gate's 7, the
+streaming build's tests, and the gate module), and
+the fake-box fixture run green (80 items, PASS 66 ·
+OPTIONAL 8 · MANUAL 6, exit 0). Fresh-clone proof:
+NOT RUN — the clone's content failed an
+execution-risk check on this VM and running its
+suite is barred without the founder's explicit
+go-ahead for that copy (the same flag the founder
+cleared for this tree on 2026-12-03); the clone was
+removed untested. The fleet index row
+(somacomarchy-plugins) moves to 0.4.5 — WITNESS's
+act, not this build's.
