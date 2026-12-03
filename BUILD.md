@@ -418,3 +418,89 @@ Service.qml unchanged.
 - `dist/preflight-panel.zip` still carries v0.1.0 bytes as
   a build artifact; the tree is modified-but-uncommitted
   and nothing was pushed — landing stays the founder's tap.
+
+## v0.2.1 — update-check authority fix (2026-12-02)
+
+Founder device report, 2026-12-02 ~22:53 PT, screenshot-
+verified: on the box, minutes after the v0.2.0 push, the
+State tab's update check printed "unknown — the published
+manifest fetch claims 0.1.0 but the repo's manifest reads
+0.2.0 — refusing to grade on a disagreement" and the Update
+button stayed greyed. The raw manifest fetch (CDN-cached
+raw.githubusercontent) lagged the push; the panel's own
+state-dir clone, git-fetched from origin in the same run,
+read the truth. The disagreement veto graded the WEAKER
+witness as co-equal. That veto is gone.
+
+### The authority rule
+
+The clone fetched in the check run is the repo truth and
+it grades (`source: clone`, `graded: primary`). The raw
+manifest fetch is advisory only:
+
+- Fetch and clone disagree → the grade follows the clone;
+  the disagreement is recorded in the result's `reason`
+  (both numbers named) and the State tab prints it as a
+  note beside the grade. Fetch lag is a fact worth
+  printing, never a veto. The fetch cannot inflate the
+  grade either (a fetch claiming 9.9.9 against a clone at
+  0.3.0 grades 0.3.0, with 9.9.9 named in the note).
+- Fetch fails, clone fresh → graded from the clone, the
+  fetch failure noted the same way.
+- Clone cannot be made → the fetch grades as the fallback
+  (`source: manifest`, `graded: fallback`) with the clone
+  failure stated in the reason, so the grade's weaker
+  footing is on the record. This supersedes the old
+  ls-remote ancestry sub-path, which graded pins only when
+  versions could not be compared.
+- Both sources fail → `unknown`, reason naming both
+  failures (unchanged contract).
+- The fetch also gained a cache-busting query param
+  (http(s) only) as a secondary anti-lag measure.
+
+The contract's other laws are untouched: four states,
+`ahead` never an offer (the apply verb still refuses to
+overwrite a newer local build, and still verifies the
+clone's manifest against the graded version before
+installing), `unknown` always carries a reason, versions
+compare as versions.
+
+### Tests
+
+Suite 27/27 green on final bytes (22 prior + the new
+authority class, which also re-runs the states test).
+New fixtures in TestUpdateCheckAuthority: the device case
+itself (fetch claims the installed 0.2.1, clone reads
+0.3.0 → `available`, both numbers in the note); inflated
+fetch (9.9.9) cannot outgrade the clone; agreeing fetch
+leaves the reason empty; clone failure + fetch ok →
+`available` from the fetch with the clone failure stated.
+One prior expectation moved with the version bump: the
+states test's `current` case now pins the repo at 0.2.1
+(was 0.2.0). No other prior expectation changed — the
+clone already supplied the grade in every agreeing-sources
+fixture; only the source labels moved where the clone is
+what grades (`manifest`/`primary` → `clone`/`primary`,
+and the fetch-failed sub-case `clone`/`fallback` →
+`clone`/`primary`).
+
+Panel.qml: the State tab caption now states the new rule,
+and `updateStateText` appends the reason as a note beside
+graded states (it already printed it for `unknown`).
+Delimiter balance unchanged: 209/209 braces, 333/333
+parens, 60/60 brackets.
+
+Live sanity on this machine, pre-push: the check against
+the real repo graded the 0.2.1 tree `ahead` of the
+published 0.2.0, from the clone, no note (the fetch
+agreed).
+
+### Honest remainders
+
+- QML rendering UNVERIFIED — the first device check after
+  updating to 0.2.1 is the acceptance test; the expected
+  sight is State reading `available` (0.1.0 → 0.2.1) with
+  the Update button live, or, while the CDN still lags,
+  `available` carrying the fetch-lag note.
+- `dist/preflight-panel.zip` still carries v0.1.0 bytes
+  as a build artifact.

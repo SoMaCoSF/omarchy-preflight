@@ -30,6 +30,11 @@ Coverage:
     run states the absence and still stands.
   - update-check states against local git fixtures: available,
     current, ahead (never an offer), unknown.
+  - update-check authority (v0.2.1): the clone fetched in the
+    run grades; a stale (or inflated) manifest fetch is noted
+    in the reason, never a veto; a clone failure falls back
+    to the fetch with the failure stated; both sources down
+    is unknown.
   - remedy actions (v0.2.0): the seed's remedyAction fields
     are additive only (every prior field parse-identical,
     proven by a canonical digest of the stripped seed);
@@ -620,7 +625,7 @@ class TestUpdateCheck(unittest.TestCase):
     def test_available_current_ahead_unknown(self):
         self.set_repo_version("0.3.0")
         self.assertEqual(self.check()["state"], "available")
-        self.set_repo_version("0.2.0")
+        self.set_repo_version("0.2.1")
         self.assertEqual(self.check()["state"], "current")
         self.set_repo_version("0.1.1")
         out = self.check()
@@ -630,6 +635,64 @@ class TestUpdateCheck(unittest.TestCase):
                          raw="file:///nonexistent/manifest.json")
         self.assertEqual(out["state"], "unknown")
         self.assertTrue(out["plugin"]["reason"])
+
+
+class TestUpdateCheckAuthority(TestUpdateCheck):
+    """The v0.2.1 authority rule, with the founder's device
+    case as the lead fixture: on the box (2026-12-02, minutes
+    after the v0.2.0 push) the raw manifest fetch still
+    claimed the old version while the clone fetched in the
+    same run read the new one, and the old disagreement veto
+    graded `unknown` and greyed the Update button. The clone
+    is content-addressed and fresh; it grades. The fetch is
+    advisory: a disagreement is noted, never a veto."""
+
+    def raw_file(self, version):
+        path = os.path.join(self.tmp, "raw-%s.json" % version)
+        with open(path, "w") as fh:
+            json.dump({"id": "somacomarchy.preflight",
+                       "version": version}, fh)
+        return "file://" + path
+
+    def test_stale_fetch_fresh_clone_grades_available(self):
+        # The device case: fetch claims the installed version
+        # (CDN lag), the clone reads the new release.
+        self.set_repo_version("0.3.0")
+        out = self.check(raw=self.raw_file("0.2.1"))
+        self.assertEqual(out["state"], "available")
+        self.assertTrue(out["plugin"]["updateAvailable"])
+        self.assertEqual(out["plugin"]["latest"], "0.3.0")
+        self.assertEqual(
+            out["components"][0]["upstream"]["source"], "clone")
+        reason = out["plugin"]["reason"]
+        self.assertIn("0.2.1", reason)
+        self.assertIn("0.3.0", reason)
+        self.assertIn("never a veto", reason)
+
+    def test_inflated_fetch_cannot_outgrade_clone(self):
+        # The fetch cannot inflate the grade either: it
+        # claims 9.9.9, the clone's 0.3.0 is what grades.
+        self.set_repo_version("0.3.0")
+        out = self.check(raw=self.raw_file("9.9.9"))
+        self.assertEqual(out["state"], "available")
+        self.assertEqual(out["plugin"]["latest"], "0.3.0")
+        self.assertIn("9.9.9", out["plugin"]["reason"])
+
+    def test_agreeing_fetch_leaves_reason_empty(self):
+        self.set_repo_version("0.3.0")
+        out = self.check()
+        self.assertEqual(out["state"], "available")
+        self.assertFalse(out["plugin"]["reason"])
+
+    def test_clone_failure_grades_from_fetch_failure_stated(self):
+        out = self.check(repo=os.path.join(self.tmp, "nope"),
+                         raw=self.raw_file("0.3.0"))
+        self.assertEqual(out["state"], "available")
+        self.assertEqual(out["plugin"]["latest"], "0.3.0")
+        upstream = out["components"][0]["upstream"]
+        self.assertEqual(upstream["source"], "manifest")
+        self.assertEqual(upstream["graded"], "fallback")
+        self.assertIn("clone", out["plugin"]["reason"])
 
 
 class TestRemedy(unittest.TestCase):

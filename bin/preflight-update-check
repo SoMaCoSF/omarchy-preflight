@@ -11,11 +11,14 @@ reason — never a crash, never a false verdict. The logic lives
 in bin/updatelib.py, shared with bin/preflight-update.
 
 One component: this plugin vs SoMaCoSF/omarchy-preflight.
-Upstream is graded from bytes: the raw manifest fetch is the
-primary claim, believed only when the cloned repo's manifest
-agrees with it (a disagreement is `unknown`, both numbers
-named). Versions compare as versions; a local build ahead of
-the published one is `ahead` — a fact, never an update offer.
+Upstream is graded from bytes: the repo clone fetched in the
+check run is authoritative and grades; the raw manifest
+fetch is advisory (it can lag the repo behind a CDN cache) —
+a disagreement is recorded in the result's reason, never a
+veto. When no clone can be made, the fetch grades as the
+fallback with the clone failure stated. Versions compare as
+versions; a local build ahead of the published one is
+`ahead` — a fact, never an update offer.
 The result is also persisted to the state dir
 (update-check.json) for the State tab.
 

@@ -11,19 +11,26 @@ read from the installed copy's manifest in the shell's
 plugins dir when one is present and verifiably this plugin,
 else from the tree the verb runs from (on the box the two are
 the same directory). Upstream is graded from BYTES, not
-claims: the repo is cloned (or pulled) into this plugin's state
-dir and its manifest is read; the raw manifest fetch is the
-primary claim and is only believed when the clone's bytes agree
-with it — a disagreement is state `unknown` with both numbers
-named (C4). Versions compare as versions (numeric dotted
-compare); an installed build newer than the repo is `ahead` —
-a fact to state, never an update to offer, and the apply verb
-refuses to overwrite it. When the clone cannot be made and the
-installed copy is a git checkout, pins order by ancestry
-(ls-remote fallback); when nothing can be verified, the state
-is `unknown` with the reason named. Every source failure
-degrades into the JSON, never a crash and never a false
-verdict.
+claims, and the authorities are ordered (founder directive
+2026-12-02, the v0.2.1 fix): the repo is cloned (or pulled)
+into this plugin's state dir in the check run itself, and
+that fresh clone's manifest is the repo truth — it grades.
+The raw manifest fetch is advisory only: it can lag the repo
+behind a CDN cache (device receipt 2026-12-02: minutes after
+the v0.2.0 push the fetch still claimed 0.1.0 while the clone
+read 0.2.0, and the old disagreement veto graded the lagging
+witness as co-equal and refused the update). A disagreement
+between the fetch and a fresh clone is recorded in the
+result's reason — fetch lag is a fact worth printing — but
+it never vetoes the clone's grade. When the clone cannot be
+made, the fetch grades as the fallback, with the clone
+failure stated on the record; when neither source answers,
+the state is `unknown` with the reason named. Versions
+compare as versions (numeric dotted compare); an installed
+build newer than the repo is `ahead` — a fact to state,
+never an update to offer, and the apply verb refuses to
+overwrite it. Every source failure degrades into the JSON,
+never a crash and never a false verdict.
 
 The check's only writes are in this plugin's own state dir:
 the clone cache and the persisted result (update-check.json),
@@ -43,6 +50,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import urllib.request
 
 PLUGIN_ID = "somacomarchy.preflight"
@@ -167,8 +175,15 @@ def classify(current, latest):
 # ---------------------------------------------------------------- sources
 
 def fetch_claim(url):
-    """The primary source: the repo's raw manifest, fetched.
-    Returns (version, error) — exactly one of them is set."""
+    """The advisory source: the repo's raw manifest, fetched.
+    Returns (version, error) — exactly one of them is set.
+    The fetch can lag the repo behind a CDN cache, so it
+    never grades over a fresh clone; an http(s) fetch
+    carries a cache-busting query param as a secondary
+    measure against that lag."""
+    if url.startswith(("http://", "https://")):
+        sep = "&" if "?" in url else "?"
+        url = "%s%scb=%d" % (url, sep, int(time.time()))
     try:
         req = urllib.request.Request(
             url, headers={"User-Agent": "somacomarchy-preflight-update"})
@@ -254,74 +269,56 @@ def compute_check():
     up_pin = None
 
     if clone_ok and clone_version:
+        # Authority (v0.2.1): the clone was fetched in this
+        # run, so its manifest IS the repo truth and it
+        # grades. The raw fetch is advisory — a disagreement
+        # (the classic case is CDN lag behind a fresh push)
+        # is recorded in the reason, never a veto.
         up_version = clone_version
         up_pin = clone_pin
         checked = True
-        if claim is not None and not versions_agree(claim,
-                                                    clone_version):
-            # C4: state from bytes, not claims. The fetch and
-            # the repo disagree; neither grades the update.
-            state = "unknown"
-            source, graded = "manifest", "primary"
-            reason = ("the published manifest fetch claims %s but "
-                      "the repo's manifest reads %s — refusing to "
-                      "grade on a disagreement" % (claim, clone_version))
+        source, graded = "clone", "primary"
+        note = None
+        if claim is None:
+            note = ("the manifest fetch failed (%s) — graded "
+                    "from the repo clone fetched in this run"
+                    % (claim_err or "no answer"))
+        elif not versions_agree(claim, clone_version):
+            note = ("the manifest fetch claims %s but the repo "
+                    "clone fetched in this run reads %s — graded "
+                    "from the clone; the fetch is advisory, and "
+                    "a lagging fetch is noted, never a veto"
+                    % (claim, clone_version))
+        state = classify(cur_version, clone_version)
+        if state == "unknown":
+            reason = ("versions could not be compared "
+                      "(installed %r, published %r)"
+                      % (cur_version, clone_version))
         else:
-            if claim is not None:
-                source, graded = "manifest", "primary"
-            else:
-                source, graded = "clone", "fallback"
-            state = classify(cur_version, clone_version)
-            if state == "unknown":
-                reason = ("versions could not be compared "
-                          "(installed %r, published %r)"
-                          % (cur_version, clone_version))
+            reason = note
     elif claim is not None:
-        # The clone could not be made, so the claim stands
-        # unverified. The contract fallback: pins against the
-        # installed checkout's own remote, ordered by ancestry.
+        # The clone could not supply bytes, so the advisory
+        # fetch grades as the fallback — with the clone
+        # failure stated on the record, so the grade's weaker
+        # footing is printed, not hidden.
+        up_version = claim
         up_pin = None
-        if cur_pin:
-            rc, out = run_cmd(["git", "-C", installed_path,
-                               "ls-remote", "origin", "HEAD"])
-            remote_head = out.split()[0] if rc == 0 and out.split() \
-                else None
-            if remote_head:
-                checked = True
-                source, graded = "ls-remote", "fallback"
-                up_pin = remote_head
-                if remote_head == cur_pin:
-                    state = "current"
-                else:
-                    rc2, _ = run_cmd(["git", "-C", installed_path,
-                                      "cat-file", "-e", remote_head])
-                    if rc2 != 0:
-                        state = "unknown"
-                        reason = ("pins differ and ancestry cannot "
-                                  "be checked without fetching")
-                    else:
-                        rc3, _ = run_cmd(
-                            ["git", "-C", installed_path, "merge-base",
-                             "--is-ancestor", cur_pin, remote_head])
-                        rc4, _ = run_cmd(
-                            ["git", "-C", installed_path, "merge-base",
-                             "--is-ancestor", remote_head, cur_pin])
-                        if rc3 == 0:
-                            state = "available"
-                        elif rc4 == 0:
-                            state = "ahead"
-                        else:
-                            state = "unknown"
-                            reason = ("pins differ and neither is "
-                                      "an ancestor of the other "
-                                      "(diverged checkouts)")
-        if not checked:
-            state = "unknown"
-            reason = ("the manifest fetch claims %s but the repo "
-                      "could not be cloned to verify it (%s), and "
-                      "the installed copy is not a git checkout — "
-                      "state is graded from bytes, not claims"
-                      % (claim, clone_err or "clone failed"))
+        checked = True
+        source, graded = "manifest", "fallback"
+        if clone_ok:
+            problem = "the clone carried no readable manifest"
+        else:
+            problem = clone_err or "clone failed"
+        state = classify(cur_version, claim)
+        if state == "unknown":
+            reason = ("versions could not be compared "
+                      "(installed %r, fetched %r), and the repo "
+                      "clone could not supply bytes (%s)"
+                      % (cur_version, claim, problem))
+        else:
+            reason = ("the repo clone could not be made (%s) — "
+                      "graded from the manifest fetch, "
+                      "unverified against a clone" % problem)
     else:
         state = "unknown"
         reason = ("no upstream answer: the manifest fetch failed "

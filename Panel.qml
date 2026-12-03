@@ -313,15 +313,16 @@ Item {
     var u = probe.update
     if (!u || !u.plugin) return "no check has run yet — Check grades this plugin against its repo"
     var p = u.plugin
+    var note = p.reason ? " · note: " + p.reason : ""
     if (p.state === "current")
-      return "current — installed " + (p.current || "?") + " is the published build"
+      return "current — installed " + (p.current || "?") + " is the published build" + note
     if (p.state === "available")
       return "update available — installed " + (p.current || "?")
-        + ", published " + (p.latest || "?")
+        + ", published " + (p.latest || "?") + note
     if (p.state === "ahead")
       return "ahead — installed " + (p.current || "?")
         + " is newer than the published " + (p.latest || "?")
-        + "; an update is never offered for a build ahead"
+        + "; an update is never offered for a build ahead" + note
     return "unknown — " + (p.reason || "the update state could not be graded")
   }
 
@@ -1151,9 +1152,11 @@ Item {
                 }
                 Text {
                   Layout.fillWidth: true
-                  text: "The check grades from bytes: the published manifest is "
-                    + "believed only when the cloned repo agrees. A build ahead "
-                    + "of the published one is a fact, never an update offer."
+                  text: "The check grades from bytes: the repo clone fetched in "
+                    + "the check run is the authority; the manifest fetch is "
+                    + "advisory, and a lagging fetch is noted, never a veto. "
+                    + "A build ahead of the published one is a fact, never an "
+                    + "update offer."
                   color: Qt.darker(Color.foreground, 1.5)
                   font.pixelSize: Style.font.caption
                   wrapMode: Text.Wrap
