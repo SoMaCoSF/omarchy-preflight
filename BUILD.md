@@ -1397,3 +1397,10 @@ bytes: 69/69 (60 main + 9 channel).
   PUSH-BLOCKED with the pull error on the record rather
   than forcing anything. Untangling a diverged channel is
   a human's git act, deliberately.
+
+**Ship:** commit 82788d1 pushed to
+SoMaCoSF/omarchy-preflight and verified by ls-remote
+(`82788d1…` at refs/heads/main). Fresh-clone proof on the
+pushed head: 69/69 green. The fleet index row
+(somacomarchy-plugins) moves to 0.4.2 in the same act —
+WITNESS's act, not this build's.
