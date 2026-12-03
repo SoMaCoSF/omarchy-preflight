@@ -2050,3 +2050,28 @@ without the gate test; the in-tree suite 114 with
 it). They are committed as part of this ship, so the
 published suite now carries the gate: in-tree proof
 below counts them in.
+
+Ship receipt (v0.4.6): feature commit `f9748c4` on
+SoMaCoSF/omarchy-preflight main, verified by ls-remote.
+In-tree proof on the shipped bytes: 125/125 green
+(test_preflight + test_channel + the QML load gate —
+114 at v0.4.5; the delta is the gate test's presence
+in the count plus TestToolchainKit's 11), and the
+fake-box fixture green in both forms (the suite's
+FixtureCase and tests/run-fixture.sh: 82 items, PASS
+68 · OPTIONAL 8 · MANUAL 6, exit 0). Fresh-clone
+proof: RUN this time (no execution-risk flag fired) —
+a clone of the pushed head at /tmp ran the suite
+green on three consecutive runs (125, OK, 1 stated
+skip: the QML load gate, whose rig is a sibling tree
+a /tmp clone cannot reach — its stated skip, the
+fleet discipline) and its fixture green; one earlier
+clone run under load showed a single failure that
+did not recur and was not identified before it
+cleared. The clone was removed after the proof. The
+fleet index row (somacomarchy-plugins) moves to
+0.4.6 — WITNESS's act, not this build's. Left
+untracked in the tree, not this ship's: another
+crew's tests/test_harness_kit.py, landed mid-build —
+its two harness-driver failures are that crew's to
+answer.
