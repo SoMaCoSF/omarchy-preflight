@@ -42,6 +42,12 @@ Coverage:
     exactly the declared argv, refuses unknown ids, no-action
     entries, and already-PASS checks, carries the sensitive
     class into its mem receipt, and states mem absence.
+  - results float (v0.2.2): the probe payload orders
+    remedy-carrying rows to the top (required MISSING with
+    a remedy, then other non-PASS rows with a remedyAction,
+    then manifest order) and carries the floated count;
+    the saved run keeps manifest order; at zero floated
+    rows the order is untouched and the count is 0.
 """
 
 import hashlib
@@ -625,7 +631,7 @@ class TestUpdateCheck(unittest.TestCase):
     def test_available_current_ahead_unknown(self):
         self.set_repo_version("0.3.0")
         self.assertEqual(self.check()["state"], "available")
-        self.set_repo_version("0.2.1")
+        self.set_repo_version("0.2.2")
         self.assertEqual(self.check()["state"], "current")
         self.set_repo_version("0.1.1")
         out = self.check()
@@ -655,8 +661,8 @@ class TestUpdateCheckAuthority(TestUpdateCheck):
         return "file://" + path
 
     def test_stale_fetch_fresh_clone_grades_available(self):
-        # The device case: fetch claims the installed version
-        # (CDN lag), the clone reads the new release.
+        # The device case: the fetch lags behind (CDN cache),
+        # the clone reads the new release.
         self.set_repo_version("0.3.0")
         out = self.check(raw=self.raw_file("0.2.1"))
         self.assertEqual(out["state"], "available")
@@ -872,6 +878,90 @@ class TestRemedy(unittest.TestCase):
         rc, out = self.remedy("flip")
         self.assertEqual(rc, 0, out)
         self.assertIn("absent", out["memReceipt"])
+
+
+class TestRemedyFloat(unittest.TestCase):
+    """v0.2.2 (founder device instruction 2026-12-02: "it
+    should float the remedy list to the top"): the probe's
+    Results payload orders remedy-carrying rows first —
+    required MISSING with a remedy, then any other non-PASS
+    row with a remedyAction, then the rest in manifest
+    order — and carries the floated count the panel's
+    "Needs a remedy" caption renders. Presentation only:
+    the saved last-run.json keeps manifest order."""
+
+    ACTION = {"verb": ["/bin/true"], "label": "Fix it",
+              "risk": "act", "note": ""}
+
+    def item(self, iid, grade, gclass, remedy="", action=None):
+        return {"id": iid, "section": "s", "sectionTitle": "S",
+                "label": iid, "grade": grade,
+                "gradeClass": gclass, "detail": "",
+                "remedy": remedy, "remedyAction": action,
+                "source": "test"}
+
+    def probe_with_run(self, items):
+        tmp = tempfile.mkdtemp(prefix="preflight-float-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = os.path.join(tmp, "last-run.json")
+        with open(path, "w") as fh:
+            json.dump({"verdict": "fixture", "counts": {},
+                       "items": items}, fh)
+        env = base_env({"PREFLIGHT_STATE_DIR": tmp,
+                        "HOME": tmp})
+        rc, out, err = run([os.path.join(BIN, "preflight-probe")],
+                           env)
+        self.assertEqual(rc, 0, err)
+        with open(path) as fh:
+            saved = json.load(fh)
+        return json.loads(out)["lastRun"], saved
+
+    def test_float_order_and_count(self):
+        items = [
+            self.item("a-pass", "PASS", "required"),
+            self.item("b-opt-action", "OPTIONAL", "optional",
+                      action=self.ACTION),
+            self.item("c-req-missing", "MISSING", "required",
+                      remedy="install the thing"),
+            self.item("d-pass", "PASS", "optional"),
+            self.item("e-req-missing-action", "MISSING",
+                      "required", action=self.ACTION),
+            self.item("f-manual", "MANUAL", "manual"),
+            self.item("g-unknown-action", "UNKNOWN", "optional",
+                      action=self.ACTION),
+            self.item("h-req-missing-noremedy", "MISSING",
+                      "required"),
+        ]
+        last, saved = self.probe_with_run(items)
+        self.assertEqual(
+            [i["id"] for i in last["items"]],
+            ["c-req-missing", "e-req-missing-action",
+             "b-opt-action", "g-unknown-action",
+             "a-pass", "d-pass", "f-manual",
+             "h-req-missing-noremedy"])
+        self.assertEqual(last["remedyFloat"], 4)
+        # The saved run keeps manifest order; only the
+        # payload floats.
+        self.assertEqual([i["id"] for i in saved["items"]],
+                         [i["id"] for i in items])
+        self.assertNotIn("remedyFloat", saved)
+
+    def test_no_float_when_nothing_carries_a_remedy(self):
+        items = [
+            self.item("a-pass", "PASS", "required"),
+            self.item("h-req-missing-noremedy", "MISSING",
+                      "required"),
+            self.item("f-manual", "MANUAL", "manual"),
+        ]
+        last, _ = self.probe_with_run(items)
+        self.assertEqual(last["remedyFloat"], 0)
+        self.assertEqual([i["id"] for i in last["items"]],
+                         [i["id"] for i in items])
+
+    def test_panel_wires_caption(self):
+        qml = open(os.path.join(TREE, "Panel.qml")).read()
+        self.assertIn("Needs a remedy", qml)
+        self.assertIn("remedyFloat", qml)
 
 
 if __name__ == "__main__":

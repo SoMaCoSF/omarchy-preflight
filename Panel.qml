@@ -25,7 +25,10 @@ import qs.Commons
 //             section, persisted by bin/preflight-state; Run
 //             executes exactly the selected set.
 //   Results   the last run, item by item, with counts and the
-//             run's memory-receipt state stated.
+//             run's memory-receipt state stated. Rows carrying
+//             a remedy float to the top under a "Needs a
+//             remedy" caption (v0.2.2; the probe payload
+//             carries the order and the floated count).
 //   Manifest  the manifest in force: add an item, remove an
 //             item, reset to the shipped seed.
 //   State     ST1–ST5 from bin/preflight-probe, plus the
@@ -783,6 +786,21 @@ Item {
               text: "No run yet. Tick the checks on the Checks tab and press Run checks."
               color: Qt.darker(Color.foreground, 1.5)
               font.pixelSize: Style.font.body
+              wrapMode: Text.Wrap
+            }
+
+            Text {
+              Layout.fillWidth: true
+              visible: !!probe.lastRun
+                && (probe.lastRun.remedyFloat || 0) > 0
+              text: probe.lastRun
+                ? ("Needs a remedy — "
+                   + String(probe.lastRun.remedyFloat || 0)
+                   + " item(s)")
+                : ""
+              color: Color.foreground
+              font.pixelSize: Style.font.body
+              font.bold: true
               wrapMode: Text.Wrap
             }
 

@@ -1410,6 +1410,36 @@ def read_jsonl_tail(path, limit=12):
     return rows[-limit:]
 
 
+def float_remedy_items(items):
+    """Results-tab ordering (v0.2.2, founder device instruction
+    2026-12-02: "it should float the remedy list to the top").
+    The actionable work floats first: (1) required-class items
+    graded MISSING that carry a remedy (prose or a declared
+    action); (2) any other non-PASS item carrying a
+    remedyAction; (3) all remaining items. Stable — manifest
+    order is preserved inside each group and below the float.
+    Returns (ordered items, floated count). Presentation only:
+    grades, counts, and the saved run are untouched; the sort
+    lives here, on the data side, so last-run.json on disk
+    stays in manifest order and the payload the panel renders
+    carries the float plus its count."""
+    def has_remedy(it):
+        return bool(it.get("remedyAction")) or \
+            bool(str(it.get("remedy") or "").strip())
+
+    def group(it):
+        if it.get("gradeClass") == "required" \
+                and it.get("grade") == "MISSING" and has_remedy(it):
+            return 0
+        if it.get("grade") != "PASS" and it.get("remedyAction"):
+            return 1
+        return 2
+
+    ordered = sorted(items, key=group)
+    floated = sum(1 for it in items if group(it) < 2)
+    return ordered, floated
+
+
 def build_status():
     """One JSON object for the panel: identity, settings, the
     manifest in force with per-item selection (the Checks tab),
@@ -1436,6 +1466,12 @@ def build_status():
         })
     last_run = read_json_file(os.path.join(state_dir(),
                                            "last-run.json"))
+    if last_run and isinstance(last_run.get("items"), list):
+        floated_items, floated_n = float_remedy_items(
+            last_run["items"])
+        last_run = dict(last_run)
+        last_run["items"] = floated_items
+        last_run["remedyFloat"] = floated_n
     update = read_json_file(os.path.join(state_dir(),
                                          "update-check.json"))
     runs = read_jsonl_tail(os.path.join(state_dir(), "runs.jsonl"),

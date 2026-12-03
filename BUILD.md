@@ -504,3 +504,60 @@ agreed).
   `available` carrying the fetch-lag note.
 - `dist/preflight-panel.zip` still carries v0.1.0 bytes
   as a build artifact.
+
+## v0.2.2 — Results float: the remedy list to the top (2026-12-02)
+
+Founder device instruction, 2026-12-02 ~23:01 PT, with the
+panel open on the box: "it should float the remedy list to
+the top." Presentation only — no check, grade, or remedy
+semantics change.
+
+The rule, exactly: the Results list orders (1) required-
+class items graded MISSING that carry a remedy (prose or a
+declared action), in manifest order; (2) any other non-PASS
+item carrying a remedyAction, in manifest order; (3) all
+remaining items in manifest order — the previous full order,
+preserved below the float. The rows MOVE; there is no
+duplicated "attention" block. A caption line at the head of
+groups (1)+(2) reads "Needs a remedy — N item(s)", rendered
+only when N > 0. The last-run header (verdict, tallies,
+receipt) is unchanged and stays above the list.
+
+Where the sort lives, and why: on the data side, in
+`bin/preflightlib.py` — `float_remedy_items()` applied by
+`build_status()` to the last-run payload it hands the
+panel. The payload's items arrive floated and the payload
+carries the count as `lastRun.remedyFloat`, which is all
+the QML consumes (the caption's visibility and number).
+last-run.json on disk stays in manifest order: the saved
+run remains the canonical record in run order, the float
+is a reading order, and every other consumer of the run
+(the remedy verb, the parity tests, format_text) is
+untouched. Panel.qml gains only the caption Text above
+the existing Repeater.
+
+Tests: new TestRemedyFloat — a crafted last-run.json with
+interleaved grades (PASS rows ahead of MISSING ones in
+manifest order) asserts the payload order matches the
+rule group by group, the count is 4, and the saved file
+keeps manifest order with no remedyFloat written into it;
+a no-remedy fixture asserts count 0 and untouched order;
+a wiring test pins the caption in Panel.qml. One prior
+expectation moved with the bump: the update-check states
+test's `current` case pins the fixture repo at 0.2.2 (was
+0.2.1), the same move v0.2.1 made. Suite: 30/30 green on
+final bytes. QML delimiter balance: 210/210 braces,
+338/338 parens, 60/60 brackets.
+
+Version note: 0.2.2 was never claimed by the blocked
+export build (it stopped on an execution-risk flag before
+shipping anything), so this build takes the number.
+
+### Honest remainders
+
+- QML rendering UNVERIFIED — the first device open after
+  updating to 0.2.2 is the acceptance test; the expected
+  sight is the Results tab opening with the remedy rows
+  on top under the caption.
+- `dist/preflight-panel.zip` still carries v0.1.0 bytes
+  as a build artifact.
