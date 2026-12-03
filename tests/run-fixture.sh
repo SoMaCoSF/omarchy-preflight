@@ -6,8 +6,9 @@
 # proving the PASS paths the build VM cannot prove (this VM is
 # not an Omarchy box). The fleet index staged is the pinned
 # fixture copy (tests/fleet-fixture.json, the 8-entry index of
-# the SOM-DOC-11036 runs), so the run expands to exactly 47
-# items. Everything lives in a mktemp dir and is removed on
+# the SOM-DOC-11036 runs), so the run expands to exactly 52
+# items (47 through v0.1.0, plus the five v0.1.1 toolchain
+# entries). Everything lives in a mktemp dir and is removed on
 # exit. The one deliberate imperfection: the installed Tessera
 # manifest reads 0.11.0 while the index claims 0.12.0, proving
 # the version drift detail line. Its grade stays PASS by design.
@@ -49,6 +50,15 @@ stub nvidia-smi 'echo "NVIDIA GeForce RTX 3070 Laptop GPU (fixture)"; exit 0'
 stub nvcc 'echo "nvcc fixture release 12.8"; exit 0'
 stub gh 'echo "Logged in to github.com (fixture)"; exit 0'
 stub xdg-user-dir "echo \"$H/Pictures\"; exit 0"
+stub node 'echo "v22.0.0 (fixture)"; exit 0'
+stub flock 'exit 0'
+stub ffmpeg 'echo "ffmpeg version 7.1 (fixture)"; exit 0'
+stub blender 'echo "Blender 4.5.0 (fixture)"; exit 0'
+CHROME_DIR="$H/workspace/tools/browsers/chrome/linux-157.0.8103.78/chrome-linux64"
+mkdir -p "$CHROME_DIR"
+printf '#!/bin/sh\necho "Google Chrome for Testing 157.0.8103.78 (fixture)"\nexit 0\n' \
+  > "$CHROME_DIR/chrome"
+chmod +x "$CHROME_DIR/chrome"
 
 cp "$HERE/fleet-fixture.json" \
    "$H/.local/state/omarchy/somacomarchy-manager/repo/fleet.json"

@@ -37,12 +37,22 @@ import qs.Commons
 //   Docs      the files this tree ships, read in-panel as
 //             plain text (DC1–DC4).
 //
-// The checker is read-only toward the box: it installs
+// The checker is read-only toward the box: a run installs
 // nothing, starts nothing, and writes only inside this
 // plugin's state dir, plus one imbuuid-mem receipt per run
 // when the mem plugin is present (absence stated, never a
 // failure). Grades are the skill's (SOM-DOC-11036): PASS /
 // MISSING / OPTIONAL / UNKNOWN / MANUAL.
+//
+// Remedies (v0.2.0): a remedy is prose until its manifest
+// entry declares a remedyAction — an argv, a label, a risk
+// class. The Results tab then shows the action's button on
+// the graded-not-PASS row, and bin/preflight-remedy runs
+// exactly the declared argv (the panel passes an id, never a
+// command), re-grades the check, and receipts the act.
+// Sensitive (install-class) buttons render distinct and the
+// tap is the authorization; entries whose remedy is
+// genuinely manual declare no action and show no button.
 Item {
   id: root
 
@@ -62,6 +72,7 @@ Item {
   }
   readonly property string statePath: pluginDir + "bin/preflight-state"
   readonly property string runPath: pluginDir + "bin/preflight-run"
+  readonly property string remedyPath: pluginDir + "bin/preflight-remedy"
   readonly property string manifestPath: pluginDir + "bin/preflight-manifest"
   readonly property string docsPath: pluginDir + "bin/preflight-docs"
   readonly property string updateCheckPath: pluginDir + "bin/preflight-update-check"
@@ -79,6 +90,13 @@ Item {
   property bool manifestBusy: false
   property string lastVerdict: ""
   property string manifestNote: ""
+
+  // Remedy operation state: one run at a time; results keyed
+  // by check id so each graded row shows its own before ->
+  // after in place.
+  property bool remedyBusy: false
+  property string remedyRunningId: ""
+  property var remedyResults: ({})
 
   // Docs seat state.
   property var docsList: []
@@ -187,6 +205,29 @@ Item {
     running = true
     root.lastVerdict = ""
     runProcess.running = true
+  }
+
+  function runRemedy(id) {
+    if (remedyBusy || running) return
+    remedyBusy = true
+    remedyRunningId = id
+    remedyProcess.command = [root.remedyPath, id]
+    remedyProcess.running = true
+  }
+
+  function remedyResultText(id) {
+    var r = root.remedyResults[id]
+    if (!r) return ""
+    if (r.error) return "remedy refused: " + String(r.error)
+    return "remedy ran: " + String(r.before || "?") + " -> "
+      + String(r.after || "?")
+      + (r.changed ? "" : " (grade unchanged)")
+      + " · action exit "
+      + (r.actionExit === null || r.actionExit === undefined
+         ? "none" : String(r.actionExit))
+      + " · memory receipt: "
+      + (String(r.memReceipt || "").indexOf("written") === 0
+         ? "written" : "absent")
   }
 
   function checkUpdate() {
@@ -319,6 +360,37 @@ Item {
         }
         probe.refresh()
         if (ok) root.setTab("results")
+      }
+    }
+  }
+
+  Process {
+    id: remedyProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var id = root.remedyRunningId
+        root.remedyBusy = false
+        root.remedyRunningId = ""
+        try {
+          var parsed = JSON.parse(String(text || ""))
+          if (parsed && (parsed.id || parsed.error)) {
+            var next = {}
+            for (var k in root.remedyResults)
+              next[k] = root.remedyResults[k]
+            next[parsed.id || id] = parsed
+            root.remedyResults = next
+          }
+        } catch (e) {
+          var failed = {}
+          for (var k2 in root.remedyResults)
+            failed[k2] = root.remedyResults[k2]
+          failed[id] = { "error": "the remedy verb returned no "
+            + "readable result" }
+          root.remedyResults = failed
+        }
+        probe.refresh()
       }
     }
   }
@@ -519,7 +591,9 @@ Item {
             Layout.fillWidth: true
             text: "The fleet box checker. The checklist is data: pick what runs "
               + "on the Checks tab, edit what the checker checks on the Manifest "
-              + "tab. Nothing here installs or starts anything."
+              + "tab. A run installs and starts nothing; where a miss declares "
+              + "a remedy action, its button on the Results tab runs exactly "
+              + "what the checklist declares."
             color: Qt.darker(Color.foreground, 1.4)
             font.pixelSize: Style.font.caption
             wrapMode: Text.Wrap
@@ -751,6 +825,54 @@ Item {
                   visible: !!modelData.remedy
                   text: "remedy: " + String(modelData.remedy || "")
                   color: Qt.darker(Color.foreground, 1.4)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+                RowLayout {
+                  Layout.fillWidth: true
+                  spacing: Style.space(6)
+                  visible: !!modelData.remedyAction
+                    && String(modelData.grade || "") !== "PASS"
+
+                  Button {
+                    text: root.remedyBusy
+                        && root.remedyRunningId === String(modelData.id)
+                      ? "Running…"
+                      : String((modelData.remedyAction || {}).label
+                               || "Run remedy")
+                    enabled: !root.remedyBusy && !root.running
+                    font.bold: (modelData.remedyAction || {}).risk
+                      === "sensitive"
+                    palette.buttonText: (modelData.remedyAction || {}).risk
+                        === "sensitive"
+                      ? "#c0392b" : Color.foreground
+                    onClicked: root.runRemedy(String(modelData.id))
+                  }
+                  Text {
+                    Layout.fillWidth: true
+                    visible: (modelData.remedyAction || {}).risk
+                      === "sensitive"
+                    text: "install-class action — the tap is the authorization"
+                    color: "#c0392b"
+                    font.pixelSize: Style.font.caption
+                    wrapMode: Text.Wrap
+                  }
+                }
+                Text {
+                  Layout.fillWidth: true
+                  visible: !!modelData.remedyAction
+                    && String(modelData.grade || "") !== "PASS"
+                    && !!(modelData.remedyAction || {}).note
+                  text: String((modelData.remedyAction || {}).note || "")
+                  color: Qt.darker(Color.foreground, 1.5)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  Layout.fillWidth: true
+                  visible: !!root.remedyResults[String(modelData.id || "")]
+                  text: root.remedyResultText(String(modelData.id || ""))
+                  color: Qt.darker(Color.foreground, 1.3)
                   font.pixelSize: Style.font.caption
                   wrapMode: Text.Wrap
                 }
@@ -1114,7 +1236,9 @@ Item {
                 Text {
                   Layout.fillWidth: true
                   text: probe.records
-                    ? (probe.records.runs + " run(s) recorded in this "
+                    ? (probe.records.runs + " run(s) and "
+                       + (probe.records.remedies || 0)
+                       + " remedy execution(s) recorded in this "
                        + "panel's state")
                     : "unread"
                   color: Color.foreground

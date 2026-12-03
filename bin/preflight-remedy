@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+# Ghost Catalog: SOM-DOC-11044 | somacomarchy.preflight | SoMaCoSF
+"""somacomarchy.preflight remedy: execute the ONE remedy action
+a check declares in the manifest in force.
+
+A remedy is prose until its manifest entry declares a
+remedyAction — {verb (an argv array, never a shell string),
+label, risk ("act" | "sensitive"), note}. This verb is the only
+execution path:
+
+  preflight-remedy <check-id> [--force]
+
+- The caller passes an id, never a command. The verb re-reads
+  the entry from the manifest in force (the state dir's
+  override when present, else the shipped seed) and runs
+  exactly the argv declared there, once, with no shell.
+- Unknown ids refuse by name. Entries without a remedyAction
+  refuse by name — their remedy stays prose and the panel
+  shows no button for them; nothing here invents an action.
+- The check is graded fresh BEFORE the act. If it already
+  reads PASS the remedy refuses ("already satisfied") unless
+  --force is given — a satisfied check is not re-acted on.
+- After the act the same check is graded again, and the verb
+  prints ONE JSON object: {id, action {label, risk, verb,
+  argv}, before, actionExit, after, changed, memReceipt}.
+  The after grade is the box as it stands when the act
+  returns: a terminal-mediated install still running in its
+  terminal grades as the miss it still is, honestly.
+- Every execution receipts into imbuuid-mem when the mem
+  plugin is present (kind panel, body.surface "preflight",
+  body.remedy {...}); absence is stated in the output, never
+  a failure. Executions also append to this panel's own state
+  log (remedies.jsonl + a verdict line).
+
+Risk classes ride the chat contract's grammar (SOM-DOC-11018):
+"act" remedies run bounded fleet verbs (a serve start, a
+fetch, a directory creation); "sensitive" remedies are the
+install class — package installs and plugin/engine installers.
+A sensitive remedy runs only from the panel, where the
+human's tap IS the authorization; agent invocation rides the
+somacomarchy CLI's sensitive class instead (SOM-DOC-11051) —
+this verb deliberately offers no agent path of its own.
+
+Exit: 0 when the action ran and exited 0; 1 when the action
+ran and exited non-zero (or could not start / timed out);
+2 on usage, an unknown id, a no-action entry, or a manifest
+error; 3 on the already-satisfied refusal. Every outcome is
+one JSON object on stdout, never a traceback.
+"""
+
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import preflightlib as lib  # noqa: E402
+
+
+def main(argv):
+    args = [a for a in argv[1:] if a != "--force"]
+    force = "--force" in argv
+    if len(args) != 1:
+        print(json.dumps({"error": "usage: preflight-remedy "
+                                   "<check-id> [--force]"}))
+        return 2
+    check_id = args[0]
+    try:
+        manifest, _source = lib.load_manifest()
+    except lib.ManifestError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 2
+    item = lib.find_item(manifest, check_id)
+    if item is None:
+        print(json.dumps({
+            "error": "unknown check id %r — remedies are "
+                     "declared on manifest entries, and no entry "
+                     "carries that id (rows a generator expands, "
+                     "like the fleet-plugins rows, are not "
+                     "entries)" % check_id,
+            "refusal": "unknown-id", "id": check_id}))
+        return 2
+    action = item.get("remedyAction")
+    if not action:
+        print(json.dumps({
+            "error": "check %r declares no remedy action; its "
+                     "remedy is prose and stays prose: %s"
+                     % (check_id, item.get("remedy", "")),
+            "refusal": "no-action", "id": check_id}))
+        return 2
+
+    before_rows = lib.run_one(item)
+    before = before_rows[0]["grade"] if before_rows else "UNKNOWN"
+    before_detail = before_rows[0]["detail"] if before_rows else ""
+    if before == "PASS" and not force:
+        print(json.dumps({
+            "error": "already satisfied — check %r currently "
+                     "grades PASS, so its remedy does not run "
+                     "(--force overrides)" % check_id,
+            "refusal": "already-satisfied", "id": check_id,
+            "before": before}))
+        return 3
+
+    argv_expanded = lib.expand_argv(action["verb"])
+    outcome = lib.run_action(argv_expanded)
+
+    after_rows = lib.run_one(item)
+    after = after_rows[0]["grade"] if after_rows else "UNKNOWN"
+    after_detail = after_rows[0]["detail"] if after_rows else ""
+
+    record = {
+        "ts": lib.now_iso(),
+        "id": check_id,
+        "remedy": {
+            "label": action.get("label", ""),
+            "risk": action.get("risk", ""),
+            "verb": action["verb"],
+        },
+        "before": before,
+        "actionExit": outcome["exit"],
+        "after": after,
+    }
+    mem_receipt = lib.write_remedy_receipt(record)
+    lib.persist_remedy(record)
+
+    print(json.dumps({
+        "tool": "omarchy-preflight",
+        "plugin": lib.PLUGIN_ID,
+        "kind": "remedy",
+        "id": check_id,
+        "label": item.get("label", check_id),
+        "action": {
+            "label": action.get("label", ""),
+            "risk": action.get("risk", ""),
+            "verb": action["verb"],
+            "argv": argv_expanded,
+        },
+        "before": before,
+        "beforeDetail": before_detail,
+        "actionExit": outcome["exit"],
+        "actionTimedOut": outcome["timedOut"],
+        "actionOutputTail": outcome["stdoutTail"],
+        "actionStderrTail": outcome["stderrTail"],
+        "after": after,
+        "afterDetail": after_detail,
+        "changed": before != after,
+        "forced": force,
+        "memReceipt": mem_receipt,
+        "ts": record["ts"],
+    }, indent=1))
+    return 0 if outcome["exit"] == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

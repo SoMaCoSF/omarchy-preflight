@@ -5,15 +5,19 @@ bytes. Run: python3 tests/test_preflight.py
 
 Coverage:
   - the shipped seed manifest parses, validates, and carries
-    the skill checker's full checklist: expanded against the
-    pinned fleet fixture it emits exactly 47 items.
+    the skill checker's full checklist plus the v0.1.1
+    toolchain entries: expanded against the pinned fleet
+    fixture it emits exactly 52 items.
   - PARITY with the design source: the plugin runner and the
     skill checker (SOM-DOC-11036, custom-skills/omarchy-
     preflight) emit identical (section, label, grade) sequences
-    in the fake-box fixture AND on this machine's real env.
-  - the fake-box fixture run grades clean (40 PASS / 0 MISSING
-    / 1 OPTIONAL / 0 UNKNOWN / 6 MANUAL, exit 0), the same
-    numbers as the skill's own fixture run.
+    in the fake-box fixture AND on this machine's real env,
+    modulo exactly the v0.1.1 entries (NEW_LABELS below), which
+    the plugin seed carries and the skill checker does not.
+  - the fake-box fixture run grades clean (45 PASS / 0 MISSING
+    / 1 OPTIONAL / 0 UNKNOWN / 6 MANUAL, exit 0): the skill's
+    own fixture numbers plus the five new entries, all PASS
+    against their stubs.
   - selector persistence: the state verb round-trips the
     selection, and the probe's per-item flags follow it.
   - the runner honors the selection: an unchecked required item
@@ -26,6 +30,13 @@ Coverage:
     run states the absence and still stands.
   - update-check states against local git fixtures: available,
     current, ahead (never an offer), unknown.
+  - remedy actions (v0.2.0): the seed's remedyAction fields
+    are additive only (every prior field parse-identical,
+    proven by a canonical digest of the stripped seed);
+    malformed actions fail validation; the remedy verb runs
+    exactly the declared argv, refuses unknown ids, no-action
+    entries, and already-PASS checks, carries the sensitive
+    class into its mem receipt, and states mem absence.
 """
 
 import hashlib
@@ -49,6 +60,14 @@ SKILL_CHECKER = os.path.expanduser(
     "~/workspace/custom-skills/omarchy-preflight/scripts/"
     "omarchy-preflight.py")
 FLEET_FIXTURE = os.path.join(HERE, "fleet-fixture.json")
+
+# The v0.1.1 toolchain entries (founder order 2026-12-02
+# 21:35 PT): in the plugin seed, deliberately NOT in the skill
+# checker, so parity is asserted modulo exactly these labels.
+NEW_LABELS = {"node", "flock", "ffmpeg", "Blender",
+              "Chrome for Testing (pinned 157.0.8103.78)"}
+NEW_IDS = {"node", "flock", "ffmpeg", "blender",
+           "chrome-for-testing"}
 
 
 def run(argv, env, timeout=60):
@@ -156,6 +175,18 @@ def build_fixture(root):
     stub("gh", 'echo "Logged in to github.com (fixture)"; exit 0')
     stub("xdg-user-dir", 'echo "%s"; exit 0'
          % os.path.join(home, "Pictures"))
+    stub("node", 'echo "v22.0.0 (fixture)"; exit 0')
+    stub("flock", "exit 0")
+    stub("ffmpeg", 'echo "ffmpeg version 7.1 (fixture)"; exit 0')
+    stub("blender", 'echo "Blender 4.5.0 (fixture)"; exit 0')
+    chrome = os.path.join(
+        home, "workspace/tools/browsers/chrome/"
+        "linux-157.0.8103.78/chrome-linux64/chrome")
+    os.makedirs(os.path.dirname(chrome), exist_ok=True)
+    with open(chrome, "w") as fh:
+        fh.write('#!/bin/sh\necho "Google Chrome for Testing '
+                 '157.0.8103.78 (fixture)"\nexit 0\n')
+    os.chmod(chrome, 0o755)
 
     shutil.copy(FLEET_FIXTURE, os.path.join(
         home, ".local/state/omarchy/somacomarchy-manager/repo/"
@@ -271,7 +302,7 @@ class TestManifestShape(unittest.TestCase):
         data = json.load(open(os.path.join(TREE, "checks.json")))
         self.assertEqual(lib.validate_manifest(data), [])
         self.assertEqual(len(data["sections"]), 10)
-        self.assertEqual(len(data["items"]), 40)
+        self.assertEqual(len(data["items"]), 45)
 
     def test_no_item_hardcoded_in_runner(self):
         # The runner holds probe logic only: no seed item label
@@ -290,14 +321,87 @@ class TestManifestShape(unittest.TestCase):
                              % item["label"])
 
 
+# The v0.2.0 remedy actions: exactly these entries declare one.
+REMEDY_IDS = {
+    "git", "jq", "sqlite3-cli", "sqlite3-module", "node",
+    "flock", "ffmpeg", "blender", "chrome-for-testing",
+    "capture-route", "cuda-toolkit", "bun", "tesserax",
+    "tessera-serve", "fleet-index", "ryd-engine",
+    "forma-install", "forma-mcp", "state-root",
+    "captures-folder", "ryd-dashboard", "forma-server",
+}
+# sha256 of the v0.1.1 seed in the seed's own canonical form
+# (sorted keys, compact separators, ensure_ascii off) — the
+# v0.2.0 seed with remedyAction stripped must reproduce it,
+# proving the new field is additive only.
+SEED_V011_DIGEST = "3b3b879fbc8a7d1c35090a1b2516aa487062aba3" \
+                   "bfbea52f36c2981e39348aae"
+
+
+class TestRemedyShape(unittest.TestCase):
+    def test_remedy_actions_additive_only(self):
+        data = json.load(open(os.path.join(TREE, "checks.json")))
+        declared = {it["id"] for it in data["items"]
+                    if it.get("remedyAction")}
+        self.assertEqual(declared, REMEDY_IDS)
+        for it in data["items"]:
+            if it.get("remedyAction"):
+                self.assertIn(it["remedyAction"]["risk"],
+                              ("act", "sensitive"))
+        stripped = json.loads(json.dumps(data))
+        for it in stripped["items"]:
+            it.pop("remedyAction", None)
+        canon = json.dumps(stripped, sort_keys=True,
+                           separators=(",", ":"),
+                           ensure_ascii=False)
+        self.assertEqual(
+            hashlib.sha256(canon.encode()).hexdigest(),
+            SEED_V011_DIGEST)
+
+    def test_validate_rejects_bad_remedy_action(self):
+        data = json.load(open(os.path.join(TREE, "checks.json")))
+
+        def problems_with(action):
+            mutated = json.loads(json.dumps(data))
+            for it in mutated["items"]:
+                if it["id"] == "git":
+                    it["remedyAction"] = action
+            return lib.validate_manifest(mutated)
+
+        bad = problems_with("sudo pacman -S git")  # a shell string
+        self.assertTrue(any("remedyAction" in p for p in bad))
+        bad = problems_with({"verb": [], "label": "x",
+                             "risk": "act"})
+        self.assertTrue(any("remedyAction" in p for p in bad))
+        bad = problems_with({"verb": ["true"], "label": "x",
+                             "risk": "destructive"})
+        self.assertTrue(any("remedyAction" in p for p in bad))
+        bad = problems_with({"verb": ["true"], "risk": "act"})
+        self.assertTrue(any("remedyAction" in p for p in bad))
+        good = problems_with({"verb": ["true"], "label": "x",
+                              "risk": "act", "note": "n"})
+        self.assertEqual(good, [])
+
+    def test_panel_wires_remedy(self):
+        qml = open(os.path.join(TREE, "Panel.qml")).read()
+        self.assertIn("bin/preflight-remedy", qml)
+        self.assertIn("remedyAction", qml)
+        self.assertIn("runRemedy", qml)
+
+
 class TestFixtureRun(FixtureCase):
-    def test_fixture_grades_clean_47(self):
+    def test_fixture_grades_clean_52(self):
         rc, data = self.plugin_run()
         self.assertEqual(rc, 0)
-        self.assertEqual(len(data["items"]), 47)
+        self.assertEqual(len(data["items"]), 52)
         self.assertEqual(data["counts"], {
-            "PASS": 40, "OPTIONAL": 1, "MANUAL": 6})
+            "PASS": 45, "OPTIONAL": 1, "MANUAL": 6})
         self.assertEqual(data["manifestSource"], "seed")
+        grades = {i["id"]: i["grade"] for i in data["items"]}
+        for nid in NEW_IDS:
+            self.assertEqual(grades[nid], "PASS",
+                             "new entry %s must PASS its stub"
+                             % nid)
 
     def test_parity_with_skill_checker(self):
         prc, plugin = self.plugin_run()
@@ -307,7 +411,11 @@ class TestFixtureRun(FixtureCase):
                 for i in plugin["items"]]
         theirs = [(i["section"], i["label"], i["grade"])
                   for i in skill["items"]]
-        self.assertEqual(mine, theirs)
+        extra = [t for t in mine if t[1] in NEW_LABELS]
+        self.assertEqual({t[1] for t in extra}, NEW_LABELS)
+        self.assertEqual(len(mine) - len(theirs), len(NEW_LABELS))
+        self.assertEqual([t for t in mine if t[1] not in NEW_LABELS],
+                         theirs)
 
     def test_receipt_absent_stated(self):
         _rc, data = self.plugin_run()
@@ -417,15 +525,15 @@ class TestManifestEditing(FixtureCase):
         # The override is in force and the runner obeys it.
         rc, data = self.plugin_run()
         self.assertEqual(data["manifestSource"], "override")
-        self.assertEqual(data["manifestItems"], 41)
-        self.assertEqual(len(data["items"]), 48)
+        self.assertEqual(data["manifestItems"], 46)
+        self.assertEqual(len(data["items"]), 53)
         grades = {i["id"]: i["grade"] for i in data["items"]}
         self.assertEqual(grades["frobnicator-cli"], "PASS")
         # Remove restores the count; reset restores the seed.
         rc, out = self.manifest("remove", "--id", "frobnicator-cli")
         self.assertEqual(rc, 0)
         rc, data = self.plugin_run()
-        self.assertEqual(data["manifestItems"], 40)
+        self.assertEqual(data["manifestItems"], 45)
         rc, out = self.manifest("reset")
         self.assertEqual(rc, 0)
         rc, data = self.plugin_run()
@@ -460,7 +568,11 @@ class TestVmParity(unittest.TestCase):
                     for i in plugin["items"]]
             theirs = [(i["section"], i["label"], i["grade"])
                       for i in skill["items"]]
-            self.assertEqual(mine, theirs)
+            self.assertEqual(
+                len(mine) - len(theirs), len(NEW_LABELS))
+            self.assertEqual(
+                [t for t in mine if t[1] not in NEW_LABELS],
+                theirs)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -506,11 +618,11 @@ class TestUpdateCheck(unittest.TestCase):
         return json.loads(out)
 
     def test_available_current_ahead_unknown(self):
-        self.set_repo_version("0.2.0")
+        self.set_repo_version("0.3.0")
         self.assertEqual(self.check()["state"], "available")
-        self.set_repo_version("0.1.0")
+        self.set_repo_version("0.2.0")
         self.assertEqual(self.check()["state"], "current")
-        self.set_repo_version("0.0.9")
+        self.set_repo_version("0.1.1")
         out = self.check()
         self.assertEqual(out["state"], "ahead")
         self.assertFalse(out["plugin"]["updateAvailable"])
@@ -518,6 +630,185 @@ class TestUpdateCheck(unittest.TestCase):
                          raw="file:///nonexistent/manifest.json")
         self.assertEqual(out["state"], "unknown")
         self.assertTrue(out["plugin"]["reason"])
+
+
+class TestRemedy(unittest.TestCase):
+    """bin/preflight-remedy against a custom seed (PREFLIGHT_SEED)
+    and stub verbs: the flip stub's remedy creates the binary
+    its check probes, so before -> after is a real state flip,
+    not a scripted grade."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="preflight-remedy-")
+        self.bindir = os.path.join(self.tmp, "bin")
+        self.state = os.path.join(self.tmp, "state")
+        self.plugins = os.path.join(self.tmp, "plugins")
+        for d in (self.bindir, self.state, self.plugins):
+            os.makedirs(d)
+        self.argv_log = os.path.join(self.tmp, "argv.log")
+
+        def stub(name, body):
+            path = os.path.join(self.bindir, name)
+            with open(path, "w") as fh:
+                fh.write("#!/bin/sh\n%s\n" % body)
+            os.chmod(path, 0o755)
+            return path
+
+        stub("passbin", "exit 0")
+        maker = stub("make-flipbin",
+                     "cat > %s <<'EOS'\n#!/bin/sh\nexit 0\nEOS\n"
+                     "chmod +x %s"
+                     % (os.path.join(self.bindir, "flipbin"),
+                        os.path.join(self.bindir, "flipbin")))
+        logger = stub("argv-logger",
+                      "printf '%%s\\n' \"$@\" >> %s\nexit 0"
+                      % self.argv_log)
+        seed = {
+            "manifestVersion": 1,
+            "stamp": "TEST",
+            "sections": [{"id": "tools", "title": "Tools"}],
+            "items": [
+                {"id": "flip", "section": "tools",
+                 "label": "flipbin CLI",
+                 "probe": {"kind": "which", "target": "flipbin"},
+                 "gradeClass": "required",
+                 "remedy": "Run the maker.",
+                 "source": "test record",
+                 "remedyAction": {
+                     "verb": [maker], "label": "Make flipbin",
+                     "risk": "act", "note": "test"}},
+                {"id": "senscheck", "section": "tools",
+                 "label": "senscheck",
+                 "probe": {"kind": "cmd", "argv": ["false"],
+                           "absentGrade": "MISSING",
+                           "failGrade": "MISSING"},
+                 "gradeClass": "required",
+                 "remedy": "Log the argv.",
+                 "source": "test record",
+                 "remedyAction": {
+                     "verb": [logger, "a b", "c"],
+                     "label": "Log the argv",
+                     "risk": "sensitive"}},
+                {"id": "prose", "section": "tools",
+                 "label": "prosebin CLI",
+                 "probe": {"kind": "which", "target": "prosebin"},
+                 "gradeClass": "required",
+                 "remedy": "Do it by hand.",
+                 "source": "test record"},
+                {"id": "passer", "section": "tools",
+                 "label": "passbin CLI",
+                 "probe": {"kind": "which", "target": "passbin"},
+                 "gradeClass": "required",
+                 "remedy": "",
+                 "source": "test record",
+                 "remedyAction": {
+                     "verb": [logger, "forced"],
+                     "label": "Log anyway", "risk": "act"}},
+            ],
+        }
+        self.seed = os.path.join(self.tmp, "checks.json")
+        with open(self.seed, "w") as fh:
+            json.dump(seed, fh)
+        self.env = base_env({
+            "HOME": self.tmp,
+            "PATH": self.bindir + ":/usr/bin:/bin",
+            "PREFLIGHT_STATE_DIR": self.state,
+            "PREFLIGHT_SEED": self.seed,
+            "PREFLIGHT_PLUGINS_DIR": self.plugins,
+        })
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def remedy(self, *args, extra_env=None):
+        env = dict(self.env)
+        if extra_env:
+            env.update(extra_env)
+        rc, out, _err = run([os.path.join(BIN, "preflight-remedy"),
+                             *args], env)
+        return rc, json.loads(out)
+
+    def test_remedy_runs_declared_argv_and_flips_grade(self):
+        rc, out = self.remedy("flip")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["before"], "MISSING")
+        self.assertEqual(out["actionExit"], 0)
+        self.assertEqual(out["after"], "PASS")
+        self.assertTrue(out["changed"])
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.bindir, "flipbin")))
+        # The state log carries the execution.
+        lines = open(os.path.join(
+            self.state, "remedies.jsonl")).read().strip().splitlines()
+        self.assertEqual(len(lines), 1)
+        record = json.loads(lines[0])
+        self.assertEqual(record["id"], "flip")
+        self.assertEqual(record["before"], "MISSING")
+        self.assertEqual(record["after"], "PASS")
+        verdicts = open(os.path.join(
+            self.state, "verdicts.jsonl")).read()
+        self.assertIn("preflight remedy flip", verdicts)
+
+    def test_remedy_argv_exact_no_shell(self):
+        rc, out = self.remedy("senscheck")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["action"]["risk"], "sensitive")
+        # The declared argv reached the stub untouched: the
+        # element containing a space arrived as ONE argument.
+        self.assertEqual(open(self.argv_log).read().splitlines(),
+                         ["a b", "c"])
+        self.assertEqual(out["before"], "MISSING")
+        self.assertEqual(out["after"], "MISSING")
+        self.assertFalse(out["changed"])
+
+    def test_unknown_id_refused_by_name(self):
+        rc, out = self.remedy("no-such-check")
+        self.assertEqual(rc, 2)
+        self.assertEqual(out["refusal"], "unknown-id")
+        self.assertIn("no-such-check", out["error"])
+
+    def test_no_action_entry_refused_by_name(self):
+        rc, out = self.remedy("prose")
+        self.assertEqual(rc, 2)
+        self.assertEqual(out["refusal"], "no-action")
+        self.assertIn("prose", out["error"])
+        self.assertIn("Do it by hand.", out["error"])
+
+    def test_pass_refuses_then_force_runs(self):
+        rc, out = self.remedy("passer")
+        self.assertEqual(rc, 3)
+        self.assertEqual(out["refusal"], "already-satisfied")
+        self.assertFalse(os.path.exists(self.argv_log))
+        rc, out = self.remedy("passer", "--force")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out["forced"])
+        self.assertEqual(out["before"], "PASS")
+        self.assertEqual(out["after"], "PASS")
+        self.assertEqual(open(self.argv_log).read().splitlines(),
+                         ["forced"])
+
+    def test_sensitive_receipt_carries_risk(self):
+        log = os.path.join(self.tmp, "mem-add.log")
+        stub = os.path.join(self.tmp, "mem-add-stub")
+        with open(stub, "w") as fh:
+            fh.write("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %s\n"
+                     "echo '{\"id\": \"x\"}'\n" % log)
+        os.chmod(stub, 0o755)
+        rc, out = self.remedy(
+            "senscheck", extra_env={"PREFLIGHT_MEM_ADD": stub})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("written", out["memReceipt"])
+        text = open(log).read().replace('\\"', '"')
+        self.assertIn("--kind panel", text)
+        self.assertIn('"surface": "preflight"', text)
+        self.assertIn('"remedy"', text)
+        self.assertIn('"risk": "sensitive"', text)
+        self.assertIn('"id": "senscheck"', text)
+
+    def test_mem_absent_stated_not_failed(self):
+        rc, out = self.remedy("flip")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("absent", out["memReceipt"])
 
 
 if __name__ == "__main__":

@@ -49,3 +49,14 @@
 - In the plugin, admission is the Manifest tab: an added item
   lands in the operator's override, validated before it is
   written, and Reset always restores the shipped seed.
+
+## Plugin note (v0.2.0 — not part of the excerpt above)
+
+The excerpt's rule stands for the checker: a **run** never
+fixes anything and stays read-only. What v0.2.0 adds lives
+outside the run: an entry may declare a `remedyAction`, and a
+human tapping its button in the panel is a separate, explicit
+act — executed by `bin/preflight-remedy` from the manifest
+declaration alone, re-graded before and after, and receipted.
+The distinction is the discipline: the checker reports; only
+a declared action, deliberately tapped, acts.

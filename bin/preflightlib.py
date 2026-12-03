@@ -24,7 +24,9 @@ own overrides (IMBUUID_MEM_STATE_DIR, FORMA_STATE_DIR,
 MANAGER_STATE_DIR). Manifest paths may use the tokens $HOME,
 $XDG_STATE, $XDG_CONFIG, $STATE_ROOT, $PLUGINS_DIR, $SHELL_JSON,
 $TESSERA_STATE, $RYD_STATE, $MEM_STATE, $FORMA_STATE,
-$MANAGER_STATE, $PICTURES.
+$MANAGER_STATE, $PICTURES; cmd probe argv elements may carry
+the same tokens, and a cmd probe may pin an expectStdout
+substring (a version-string check, graded by its failGrade).
 
 Environment overrides (tests, and the fleet's standing seams):
   PREFLIGHT_STATE_DIR   this panel's state dir
@@ -58,6 +60,7 @@ PROBE_KINDS = (
     "forma-install", "aliases-block", "forma-mcp", "mcp-scan",
 )
 GRADE_CLASSES = ("required", "optional", "manual")
+REMEDY_RISKS = ("act", "sensitive")
 
 
 # ---------------------------------------------------------------- paths
@@ -249,6 +252,35 @@ def validate_manifest(data):
                             % (iid, it.get("gradeClass")))
         if not it.get("label"):
             problems.append("item %s lacks a label" % iid)
+        action = it.get("remedyAction")
+        if action is not None:
+            if not isinstance(action, dict):
+                problems.append("item %s has a remedyAction that "
+                                "is not an object" % iid)
+            else:
+                verb = action.get("verb")
+                if not isinstance(verb, list) or not verb \
+                        or not all(isinstance(a, str) and a
+                                   for a in verb):
+                    problems.append(
+                        "item %s has a remedyAction whose verb "
+                        "is not a non-empty argv list of strings "
+                        "(an argv array, never a shell string)"
+                        % iid)
+                if not isinstance(action.get("label"), str) \
+                        or not action.get("label"):
+                    problems.append("item %s has a remedyAction "
+                                    "with no label" % iid)
+                if action.get("risk") not in REMEDY_RISKS:
+                    problems.append("item %s has a remedyAction "
+                                    "with unknown risk %r (known: "
+                                    "%s)" % (iid, action.get("risk"),
+                                             ", ".join(REMEDY_RISKS)))
+                if "note" in action \
+                        and not isinstance(action["note"], str):
+                    problems.append("item %s has a remedyAction "
+                                    "whose note is not a string"
+                                    % iid)
         if not it.get("source"):
             problems.append("item %s lacks a source — an item with "
                             "no source in a fleet record does not "
@@ -537,6 +569,7 @@ def result(item, grade, detail="", remedy=None, label=None,
         "detail": detail,
         "remedy": (item.get("remedy", "") if remedy is None
                    else remedy),
+        "remedyAction": item.get("remedyAction"),
         "source": item.get("source", "") if source is None
         else source,
     }
@@ -593,7 +626,10 @@ def probe_which_all(item, ctx):
 
 def probe_cmd(item, ctx):
     probe = item["probe"]
-    argv = probe["argv"]
+    # argv elements may carry the manifest's path tokens (the
+    # pinned-Chrome entry names its binary under $HOME); expand
+    # before the PATH lookup and the run.
+    argv = [expand_path(a) for a in probe["argv"]]
     if not shutil.which(argv[0]):
         return [result(item, probe.get("absentGrade", "UNKNOWN"),
                        fill(item.get("absentDetail", ""),
@@ -603,6 +639,15 @@ def probe_cmd(item, ctx):
                        label=item.get("absentLabel"))]
     r = run_cmd(argv, timeout=probe.get("timeout", 8))
     if r is not None and r[0] == 0:
+        expect = probe.get("expectStdout")
+        if expect and expect not in r[1]:
+            # The command ran but did not report what the
+            # manifest pins (a version-string check): grade it
+            # with the item's fail grade, naming what answered.
+            return [result(item, probe.get("failGrade", "UNKNOWN"),
+                           fill(item.get("failDetail", ""),
+                                found=first_line(r[1]),
+                                target=argv[0]))]
         if probe.get("passDetailFrom") == "stdout-first-line":
             detail = first_line(r[1])
         else:
@@ -1153,6 +1198,133 @@ def write_receipt(run):
         % (r[1][:120] if r else "nothing")
 
 
+# ---------------------------------------------------------------- remedies
+#
+# A remedy stops being prose when the manifest entry declares a
+# remedyAction: {verb (an argv array, never a shell string),
+# label, risk ("act" | "sensitive"), note}. The execution path
+# (bin/preflight-remedy) re-reads the entry from the manifest in
+# force — a caller passes a check id, never a command — runs the
+# declared argv once with no shell, then re-grades the same
+# check and reports before -> after. Entries whose remedy is
+# genuinely manual declare no remedyAction and get no button.
+
+def find_item(manifest, item_id):
+    for item in manifest["items"]:
+        if item.get("id") == item_id:
+            return item
+    return None
+
+
+def run_one(item):
+    """Probe exactly one manifest item against the box as it
+    stands and return its result rows (the remedyAction entries
+    are all single-row probes). Read-only, like a run."""
+    sections = {}
+    try:
+        manifest, _src = load_manifest()
+        sections = {s["id"]: s["title"]
+                    for s in manifest["sections"]}
+    except ManifestError:
+        pass
+    ctx = Ctx()
+    out = []
+    for res in PROBES[item["probe"]["kind"]](item, ctx):
+        res = dict(res)
+        res["sectionTitle"] = sections.get(res["section"],
+                                           res["section"])
+        res["gradeClass"] = item.get("gradeClass", "")
+        out.append(res)
+    return out
+
+
+def expand_argv(argv):
+    """Path tokens in a declared verb's argv elements expand
+    the same way manifest paths and cmd probe argv do."""
+    return [expand_path(a) for a in argv]
+
+
+def run_action(argv, timeout=1800):
+    """Run one declared argv, no shell, ever. Returns a dict:
+    exit (None when the process could not start or timed out),
+    timedOut, and the output tails. A verb that cannot start is
+    a reported outcome, not a crash."""
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True,
+                           timeout=timeout)
+        return {"exit": p.returncode, "timedOut": False,
+                "stdoutTail": (p.stdout or "")[-1500:],
+                "stderrTail": (p.stderr or "")[-800:]}
+    except subprocess.TimeoutExpired as exc:
+        return {"exit": None, "timedOut": True,
+                "stdoutTail": ((exc.stdout or b"").decode(
+                    "utf-8", "replace")
+                    if isinstance(exc.stdout, bytes)
+                    else (exc.stdout or ""))[-1500:],
+                "stderrTail": ((exc.stderr or b"").decode(
+                    "utf-8", "replace")
+                    if isinstance(exc.stderr, bytes)
+                    else (exc.stderr or ""))[-800:]}
+    except Exception as exc:
+        return {"exit": None, "timedOut": False,
+                "stdoutTail": "",
+                "stderrTail": "the verb could not start: %s" % exc}
+
+
+def write_remedy_receipt(record):
+    """One imbuuid-mem record per remedy execution (kind panel,
+    surface preflight, body.remedy carrying the act), through
+    the mem plugin's own writer — the same discovery and the
+    same absence discipline as run receipts: absence is stated
+    in the result, never a failure of the remedy."""
+    path = mem_add_path()
+    if not path:
+        return "absent — imbuuid-mem is not installed on this " \
+               "box, so the remedy left no memory record"
+    remedy = record["remedy"]
+    summary = "preflight remedy %s (%s): %s -> %s" % (
+        record["id"], remedy["risk"], record["before"],
+        record["after"])
+    body = json.dumps({
+        "surface": SURFACE,
+        "remedy": {
+            "id": record["id"],
+            "label": remedy["label"],
+            "risk": remedy["risk"],
+            "verb": remedy["verb"],
+            "before": record["before"],
+            "actionExit": record["actionExit"],
+            "after": record["after"],
+            "ts": record["ts"],
+        },
+    })
+    r = run_cmd([path, "--kind", "panel", "--source", PLUGIN_ID,
+                 "--summary", summary, "--body", body],
+                timeout=15)
+    if r is not None and r[0] == 0:
+        return "written — one kind panel record in imbuuid-mem"
+    return "failed — mem-add answered %s; the remedy itself " \
+           "stands" % (r[1][:120] if r else "nothing")
+
+
+def persist_remedy(record):
+    """The panel's own state log for remedies: one line in
+    remedies.jsonl plus a verdict line for the State tab (ST5),
+    beside the run records. Best-effort, like run persistence."""
+    try:
+        os.makedirs(state_dir(), exist_ok=True)
+        with open(os.path.join(state_dir(), "remedies.jsonl"),
+                  "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record) + "\n")
+        append_verdict(
+            "verdict: preflight remedy %s — %s -> %s "
+            "(action exit %s)"
+            % (record["id"], record["before"], record["after"],
+               record["actionExit"]))
+    except Exception:
+        pass
+
+
 def persist_run(run):
     try:
         os.makedirs(state_dir(), exist_ok=True)
@@ -1254,6 +1426,7 @@ def build_status():
             "label": item["label"],
             "gradeClass": item.get("gradeClass", ""),
             "probeKind": item.get("probe", {}).get("kind", ""),
+            "remedyAction": item.get("remedyAction"),
             "selected": is_selected(state, item["id"]),
         })
     for sec in manifest["sections"]:
@@ -1267,6 +1440,9 @@ def build_status():
                                          "update-check.json"))
     runs = read_jsonl_tail(os.path.join(state_dir(), "runs.jsonl"),
                            limit=1000)
+    remedies = read_jsonl_tail(os.path.join(state_dir(),
+                                            "remedies.jsonl"),
+                               limit=1000)
     verdicts = read_jsonl_tail(os.path.join(state_dir(),
                                             "verdicts.jsonl"),
                                limit=12)
@@ -1296,6 +1472,7 @@ def build_status():
         "footprint": footprint(),
         "records": {
             "runs": len(runs),
+            "remedies": len(remedies),
             "memWriter": mem,
             "memReceipt": (last_run or {}).get("memReceipt")
             if last_run else None,

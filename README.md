@@ -17,9 +17,33 @@ state and data, loopback services, MCP servers, and the manual
 checks no script may grade — and prints PASS / MISSING /
 OPTIONAL / UNKNOWN / MANUAL with the remedy for every miss.
 
-It changes nothing on the box: no installs, no writes outside
-its own state dir, no service starts. A check that could not
-run reports UNKNOWN and says why.
+A run changes nothing on the box: no installs, no writes
+outside its own state dir, no service starts. A check that
+could not run reports UNKNOWN and says why.
+
+## Remedy actions
+
+A remedy is prose until the manifest entry declares a
+`remedyAction`: `{verb, label, risk, note}`, where `verb` is
+an argv array (never a shell string) and `risk` is `act` (a
+bounded fleet verb: a serve start, a fetch, a directory
+creation) or `sensitive` (the install class: package installs
+and plugin/engine installers). The Results tab shows the
+action's button on any graded-not-PASS row whose entry
+declares one — sensitive buttons render distinct, and the
+human's tap is the authorization. `bin/preflight-remedy
+<check-id>` is the only execution path: it re-reads the entry
+from the manifest in force (the panel passes an id, never a
+command), grades the check fresh, refuses when it already
+reads PASS (`--force` overrides), runs the declared argv
+once with no shell, re-grades, and prints one JSON object
+with before -> after. Entries whose remedy is genuinely
+manual — intake, an interactive login, installing Omarchy
+itself — declare no action and show no button; their prose
+stays. Agent invocation of a remedy rides the somacomarchy
+CLI's sensitive class (SOM-DOC-11051), refused there without
+its human-present discipline; the panel offers no agent path
+of its own.
 
 ## The checklist is data
 
@@ -47,7 +71,10 @@ tokens `$HOME`, `$XDG_STATE`, `$XDG_CONFIG`, `$STATE_ROOT`,
   executes exactly the ticked set; an unticked item does not
   run and cannot fail the run.
 - **Results** — the last run, item by item, with counts, the
-  verdict, and the run's memory-receipt state.
+  verdict, and the run's memory-receipt state. A
+  graded-not-PASS row whose entry declares a remedy action
+  carries that action's button, with its before -> after
+  result in place after a run.
 - **Manifest** — the manifest in force. Add a check (label,
   section, probe kind, target, grade class, remedy, source),
   remove one, or reset. Edits write the operator's override at
@@ -71,7 +98,9 @@ verdict line in the state dir, and — when the imbuuid-mem
 plugin is present — receipts one record through its writer
 (kind `panel`, `body.surface` = `preflight`, the run summary).
 When mem is absent the run says so; the absence is never a
-failure of the run.
+failure of the run. Every remedy execution appends one line
+to `remedies.jsonl` and a verdict line, and receipts through
+the same writer with the act under `body.remedy`.
 
 ## Install
 
@@ -85,6 +114,7 @@ omarchy plugin add https://github.com/SoMaCoSF/omarchy-preflight --enable
 |---|---|
 | `bin/preflight-probe` | One JSON status object for the panel |
 | `bin/preflight-run [--json] [--all] [--items a,b]` | Run the selected checks; exit 1 when a run item is MISSING |
+| `bin/preflight-remedy <check-id> [--force]` | Run the one remedy action a check declares; one JSON object with before -> after |
 | `bin/preflight-state get|set` | The panel's settings (tab, shape, selection) |
 | `bin/preflight-manifest show|add|remove|reset` | The checklist editor's write path |
 | `bin/preflight-update-check` | Typed update state (SOM-DOC-11016) |

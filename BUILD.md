@@ -172,3 +172,249 @@ braces, 285/285 parens, 51/51 brackets; Probe.qml 11/11,
   chat surfaces around the serve, and preflight is a checker, not
   a surface — its wire-in carries the diagram duty. Named here as
   the deliberate remainder, not an oversight.
+
+## v0.1.1 — toolchain checks (2026-12-02)
+
+Founder order, 2026-12-02 21:35 PT, in substance: we forgot a
+lot of other checks, like ffmpeg and blender. The seed gains
+five entries — additions only; every v0.1.0 entry's wording
+and grade is unchanged (verified programmatically: the 40
+originals parse-identical, in order, inside the new seed).
+
+| id | section | class | probe | source |
+|---|---|---|---|---|
+| node | tools | optional | which + `--version` | estate TOOLS.md (shot tool is node/puppeteer-core; Supabase CLI is an npm package) |
+| flock | tools | optional | which | seat launcher's flock -n guard (SOM-DOC-11010) |
+| ffmpeg | toolchains | optional | which + `-version` | estate TOOLS.md + motion skill (renders are PIL+ffmpeg; imbue-media binds FFmpeg) |
+| blender | toolchains | optional | which + `--version` | SOM-DOC-10905 / SOM-DOC-11039 (forma geometry proposals invoke `blender --background --python`) |
+| chrome-for-testing | toolchains | optional | cmd + expectStdout | estate TOOLS.md headless-browser note (pinned 157.0.8103.78) |
+
+Grading choices, stated: blender is **optional** — its absence
+is a graded state, not an error (the forma geometry kind is a
+design card without it, and the plugin never installs it),
+matching the manifest's treatment of capability tools
+(sqlite3 CLI, forma-mcp). ffmpeg, node, flock and the pinned
+Chrome are optional on the same logic: each degrades a named
+capability, none breaks the panel fleet. Dedupes against the
+v0.1.0 seed: cargo + rustc already ride as `rust-toolchain`,
+git and python3 are already in tools, omarchy-shell and
+tesserax already have their entries — none were re-added.
+
+Runner support (the only code change): `cmd` probes now
+expand the manifest's path tokens in argv elements, and a
+`cmd` probe may pin `expectStdout` — a substring the command's
+stdout must contain, else the item grades at its failGrade
+with the answering first line named. That is what makes the
+Chrome check a version check rather than a presence check;
+the mismatch path is proven (a stub reporting 156 grades
+OPTIONAL and names 156 in the detail).
+
+New totals: **45 seed entries** (was 40), still 10 sections.
+Fixture full house is now **52 items** (was 47).
+
+- Fixture run (suite + tests/run-fixture.sh): PASS 45 ·
+  MISSING 0 · OPTIONAL 1 · UNKNOWN 0 · MANUAL 6, exit 0 — the
+  v0.1.0 fixture numbers plus the five new entries, each PASS
+  against its stub (the Chrome stub reports the pinned
+  version string).
+- This VM, real env: 44 items, PASS 13 · MISSING 7 ·
+  OPTIONAL 13 · UNKNOWN 4 · MANUAL 7, exit 1 — the v0.1.0 VM
+  numbers (39 items, 9/7/12/4/7) plus node PASS (v24.22.1),
+  flock PASS, ffmpeg PASS (8.1.2), the pinned Chrome PASS
+  (its real `--version` names 157.0.8103.78), and Blender
+  OPTIONAL (absent here, as designed). The 7 MISSING are the
+  same required box items as v0.1.0; no new entry is
+  required-class, so the verdict is untouched.
+
+Parity, stated plainly: the byte-grade parity with the skill
+checker (SOM-DOC-11036) now holds **modulo exactly these five
+entries** — the plugin seed carries them, the skill checker
+does not, by design (the skill stays the design source for
+the shared checklist; the toolchain additions are the
+plugin's own record). The parity tests filter exactly the
+five new labels and assert the remaining sequences identical
+in the fixture and on this machine, and assert the count
+difference is exactly five. The skill's TESTS.md carries the
+matching note.
+
+Suite: 12/12 green on final bytes, and 12/12 again from a
+clean copy of the tree (the fresh-clone-style run; nothing
+was pushed — publication stays the founder's tap, and the
+dist zip still carries v0.1.0 as a build artifact).
+
+## v0.2.0 — remedy actions (2026-12-02)
+
+Founder order, 2026-12-02 21:39 PT, in substance: the
+preflight doesn't have any remedy buttons / actions
+capability. A remedy stops being prose and becomes a
+declared action.
+
+### The schema
+
+`checks.json` entries gain an optional `remedyAction`:
+`{verb, label, risk, note}` — `verb` is an argv array, never
+a shell string; `risk` is `act` or `sensitive` (the chat
+contract's grammar, SOM-DOC-11018: install-class remedies
+are `sensitive`, the human's tap is the authorization, the
+button label names the install plainly). Validation in
+`preflightlib.validate_manifest` enforces the shape. The
+field is additive only: a test strips it from every entry
+and requires the canonical digest of the remainder to equal
+the v0.1.1 seed's, and the split below is asserted as an
+exact id set.
+
+### The split — 22 actionable, 23 prose-only
+
+Actionable, with the verb each declares (PD =
+$PLUGINS_DIR; TE = xdg-terminal-exec, the terminal-mediated
+install the tessera-deps header establishes — a detached
+panel cannot answer a sudo prompt, so the install runs in a
+terminal the operator can see):
+
+| id | risk | verb |
+|---|---|---|
+| git, jq, sqlite3-cli, node, flock, ffmpeg, blender | sensitive | TE -- sudo pacman -S <pkg> (sqlite for sqlite3-cli, nodejs for node, util-linux for flock) |
+| sqlite3-module | sensitive | TE -- sudo pacman -S python (the remedy's own "full python build") |
+| chrome-for-testing | sensitive | TE -- npx -y @puppeteer/browsers install chrome@157.0.8103.78 --path $HOME/workspace/tools/browsers |
+| capture-route | sensitive | TE -- sudo pacman -S grim slurp (the fallback route; omasnap has no standalone verb) |
+| cuda-toolkit, bun | sensitive | PD/somacomarchy.tessera/bin/tessera-deps cuda / bun |
+| tesserax | sensitive | PD/somacomarchy.tessera/bin/tessera-install |
+| ryd-engine | sensitive | PD/somacomarchy.removeyourdata/bin/ryd-install |
+| forma-install, forma-mcp | sensitive | PD/somacomarchy.forma/bin/forma-install (one build produces both) |
+| tessera-serve | act | PD/somacomarchy.tessera/bin/tessera-serve start |
+| ryd-dashboard | act | PD/somacomarchy.removeyourdata/bin/ryd-serve start |
+| forma-server | act | PD/somacomarchy.forma/bin/forma-server-ctl start |
+| fleet-index | act | PD/somacomarchy.manager/bin/manager-fetch |
+| state-root | act | mkdir -p $STATE_ROOT |
+| captures-folder | act | mkdir -p $PICTURES/Captures |
+
+Prose-only, each with its reason — no button is shown and
+the remedy text stays:
+
+- The six `manual-*` checks: listed, never graded; their
+  remedies are human acts (a connector's status in a Muse
+  session, RYD intake, reading another panel). Intake is
+  the type case: no action is faked for it.
+- `omarchy-cli`, `omarchy-shell-cli`, `hyprctl`: installing
+  Omarchy itself is outside fleet scope; no bounded verb
+  exists.
+- `python3`: the remedy verb is itself python3 — a box
+  without python3 cannot run any fleet verb, so no button
+  can act in exactly the state the check targets.
+- `rust-toolchain`: the rustup route is a shell-pipe
+  installer or an interactive init, not an argv a manifest
+  may declare; rustup's own presence is unchecked.
+- `gh-auth`: `gh auth login` is an interactive OAuth
+  conversation, not a bounded act.
+- `infomarchy`: the remedy is two steps (remove in the
+  shell's plugin settings, then reinstall); one declared
+  argv cannot honestly do both, and the removal belongs to
+  the shell's settings.
+- `fleet-plugins`: its rows are generated per fleet entry;
+  each row's fix is that plugin's own route, carried by the
+  fleet index and the manager. Remedies run on manifest
+  entries; the verb refuses generated-row ids by name.
+- `aliases-block`: the installer (SOM-DOC-11035) ships in
+  the CLI/super-repo trees and has no fixed installed path
+  on the box a manifest argv could name.
+- `shell-ipc`, `shell-json`, `mem-db`, `ryd-workspace-db`,
+  `tesserax-mcp`, `mcp-scan`, `nvidia-gpu`, `anime`: the
+  remedy is empty or a state report by design (a file the
+  shell or the first write creates, a report rather than a
+  defect, a private repo outside the index) — nothing a
+  verb can honestly do.
+
+### The execution path — bin/preflight-remedy
+
+`preflight-remedy <check-id> [--force]`. The caller passes
+an id, never a command: the verb re-reads the entry from
+the manifest in force, grades the check fresh, refuses an
+already-PASS check ("already satisfied", exit 3; `--force`
+overrides), runs the declared argv once with no shell
+(path tokens expanded, 1800s ceiling), re-grades, and
+prints ONE JSON object:
+
+```
+{id, label, action: {label, risk, verb, argv},
+ before, beforeDetail, actionExit, actionTimedOut,
+ actionOutputTail, actionStderrTail,
+ after, afterDetail, changed, forced, memReceipt, ts}
+```
+
+Refusals are JSON too: unknown id and no-action entries
+exit 2 and name the id (a no-action refusal quotes the
+prose remedy). Every execution receipts into imbuuid-mem
+when present (kind `panel`, body.surface `preflight`,
+body.remedy {id, label, risk, verb, before, actionExit,
+after}) and appends to the panel's own `remedies.jsonl`
+plus a verdict line; mem absence is stated in the output,
+never a failure. `build_status` now also carries each
+item's remedyAction and the remedies count (State tab ST4).
+
+The panel: the Results delegate renders the button on any
+graded-not-PASS row whose run row carries a remedyAction —
+the label from the manifest, sensitive buttons bold with
+red text and an "install-class action — the tap is the
+authorization" caption, the action's note as a caption, and
+after a run the row shows `remedy ran: BEFORE -> AFTER ·
+action exit N · memory receipt: written|absent` in place.
+Runs themselves stay read-only; the panel's header and the
+manifest description now say exactly that (the GRADING.md
+excerpt keeps the skill's wording for the checker, with a
+marked plugin note drawing the line: the checker reports;
+only a declared action, deliberately tapped, acts).
+
+### Agent face
+
+None in the panel, deliberately. Agent invocation of a
+remedy rides the somacomarchy CLI's discipline
+(SOM-DOC-11051): its sensitive class refuses an agent call
+without `--human-present`, and its invocations carry their
+own UUIDs and receipts. This verb offers no agent path of
+its own; the CLI section above is the whole story, and no
+CLI change was made in this run.
+
+### Tests
+
+Suite: **22/22 green on final bytes, and 22/22 again from
+a clean copy of the tree.** The 12 prior tests stand (the
+update-check expectations moved with the version: repo
+0.3.0 available / 0.2.0 current / 0.1.1 ahead). New:
+TestRemedyShape (the actionable id set is exact; the
+stripped-seed digest equals the v0.1.1 seed's; malformed
+remedyActions — a shell string as verb, an empty argv, an
+unknown risk, a missing label — fail validation; the panel
+wires the verb) and TestRemedy, against a custom seed and
+stub verbs: the declared argv runs exactly (an argv element
+containing a space arrives as one argument — no shell), a
+stub whose remedy creates the probed binary flips
+MISSING -> PASS, unknown ids and no-action entries refuse
+by name, a PASS check refuses then runs under `--force`, a
+sensitive remedy's mem receipt carries `"risk":
+"sensitive"` under body.remedy, mem absence is stated not
+failed, and the state log (remedies.jsonl + verdict line)
+carries the execution.
+
+QML delimiter balance on final bytes: Panel.qml 209/209
+braces, 333/333 parens, 60/60 brackets; Probe.qml and
+Service.qml unchanged.
+
+### Honest remainders
+
+- QML rendering UNVERIFIED, as with every fleet panel —
+  the first device open is the acceptance test. A last run
+  recorded by v0.1.1 carries no remedyAction in its rows,
+  so buttons appear from the first v0.2.0 run onward.
+- Terminal-mediated installs: the launcher's exit 0 means
+  the terminal opened, not that the install finished; the
+  after grade grades the box as it stands at that moment
+  and may still show the miss until the operator completes
+  the terminal prompts and re-runs. Each such entry's note
+  says so on its face.
+- The Manifest tab's add form cannot declare a remedyAction
+  (it offers the generic probe kinds and prose remedy);
+  actions are seed vocabulary in this version, stated here
+  rather than half-built into the form.
+- `dist/preflight-panel.zip` still carries v0.1.0 bytes as
+  a build artifact; the tree is modified-but-uncommitted
+  and nothing was pushed — landing stays the founder's tap.
