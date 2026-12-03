@@ -1550,3 +1550,9 @@ and a PTY end-to-end run opens the TUI (premise header,
 toolchain row, heal tag; the text header never prints)
 and quits on `q` with the run's exit code. Tree suite:
 84/84 green (75 main + 9 channel).
+
+**Ship:** v0.4.3 pushed to SoMaCoSF/omarchy-preflight
+(`85eefd5…` at refs/heads/main, verified by ls-remote).
+Fresh-clone proof on the pushed head: 84/84 green. The
+fleet index row (somacomarchy-plugins) moves to 0.4.3 in
+the same act — WITNESS's act, not this build's.
