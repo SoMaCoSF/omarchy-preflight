@@ -36,6 +36,25 @@ Environment overrides (tests, and the fleet's standing seams):
                         receipts (default: discovery, below)
   PREFLIGHT_PLUGINS_DIR the shell's plugins dir (receipt
                         discovery only)
+
+v0.3.0 — fleet coverage is GENERATED, not rostered. The
+fleet-plugins generator derives its rows from the fleet
+index on the box: one row per entry for install/enablement/
+version (the v0.2.5 grades), plus per installed plugin the
+derived aspect rows — registration (installed chat-surface
+vs the manager's clone of the published tree), state dirs
+(the fleet state table below, mirroring each plugin's own
+state_dir record), the update contract's persisted check
+and its snapshots (derived from the installed tree's own
+bin: a *-update-check verb is the contract's signature).
+A fleet entry the generator cannot derive rows for is
+never skipped silently: it emits one UNKNOWN row naming
+why. Every generated row names its source record. The two
+roster-rot lessons of 2026-12-02 are the design evidence:
+the CLI's hand-kept panel table went stale the night the
+container joined the fleet, and the pre-v0.2.5 fixture
+proved a fictional shell.json shape — coverage derived
+from the fleet's own records rots neither way.
 """
 
 import datetime
@@ -58,6 +77,8 @@ PROBE_KINDS = (
     "capture-route", "cuda", "tessera-serve", "fleet-index",
     "fleet-plugins", "plugin-dir", "mem-db", "ryd-engine",
     "forma-install", "aliases-block", "forma-mcp", "mcp-scan",
+    "cli-binaries", "cli-invocations", "container-records",
+    "container-fleet",
 )
 GRADE_CLASSES = ("required", "optional", "manual")
 REMEDY_RISKS = ("act", "sensitive")
@@ -589,6 +610,103 @@ class Ctx:
                     self._fleet = (None, None)
         return self._fleet
 
+    def manager_clone_dir(self, pid):
+        """The manager's clone of a fleet plugin's published
+        repo (manager-fetch clones every fleet repo into its
+        state dir's clones/<id>/; the clone's root IS the
+        published tree). The path is returned whether or not
+        it exists — existence is the caller's grade input."""
+        return os.path.join(path_tokens()["$MANAGER_STATE"],
+                            "clones", pid)
+
+
+# ------------------------------------------------- fleet state table
+#
+# Each fleet plugin's state dir leaf (or leaves) under the
+# state root, mirroring the owning plugin's own state_dir
+# record — the same mirroring the path tokens above already
+# do for the five tokenized dirs:
+#   tessera        tessera-serve's state_dir (tessera-panel)
+#   removeyourdata $RYD_STATE (remove-your-data)
+#   conversation   surfacelib.state_dir (conversation-panel)
+#   imbuuid-mem    memlib.state_dir ($MEM_STATE)
+#   forma          $FORMA_STATE (forma-panel)
+#   manager        managerlib.state_dir ($MANAGER_STATE)
+#   preflight      this lib's state_dir
+#   cli            clilib: the PANEL's cli-panel (its
+#                  updatelib state) + the command's own
+#                  somacomarchy-cli (SOM-DOC-11051)
+#   container      containerlib.state_dir
+# A fleet entry with no row here is not skipped: its state
+# aspect grades UNKNOWN, naming the missing record — the
+# table is how a plugin's state joins coverage, and the
+# UNKNOWN is what asks for the row.
+
+FLEET_STATE_LEAVES = {
+    "somacomarchy.tessera": ("tessera",),
+    "somacomarchy.removeyourdata": ("remove-your-data",),
+    "somacomarchy.conversation": ("conversation",),
+    "somacomarchy.imbuuid-mem": ("imbuuid-mem",),
+    "somacomarchy.forma": ("forma",),
+    "somacomarchy.manager": ("somacomarchy-manager",),
+    "somacomarchy.preflight": ("preflight",),
+    "somacomarchy.cli": ("cli-panel", "somacomarchy-cli"),
+    "somacomarchy.container": ("container",),
+}
+
+# Leaves whose full path a path token (with its env seam)
+# already resolves; the rest join under the state root,
+# honoring the owning plugin's own env seam where it has one.
+_TOKEN_LEAVES = {
+    "tessera": "$TESSERA_STATE",
+    "remove-your-data": "$RYD_STATE",
+    "imbuuid-mem": "$MEM_STATE",
+    "forma": "$FORMA_STATE",
+    "somacomarchy-manager": "$MANAGER_STATE",
+}
+_ENV_LEAVES = {
+    "cli-panel": "CLI_PANEL_STATE_DIR",
+    "container": "CONTAINER_STATE_DIR",
+    "preflight": "PREFLIGHT_STATE_DIR",
+}
+
+
+def state_paths_for(pid):
+    """Absolute state dir paths for a fleet plugin, or None
+    when the fleet state table carries no record for it."""
+    leaves = FLEET_STATE_LEAVES.get(pid)
+    if leaves is None:
+        return None
+    tokens = path_tokens()
+    out = []
+    for leaf in leaves:
+        if leaf in _TOKEN_LEAVES:
+            out.append(tokens[_TOKEN_LEAVES[leaf]])
+        elif leaf in _ENV_LEAVES and os.environ.get(
+                _ENV_LEAVES[leaf]):
+            out.append(os.environ[_ENV_LEAVES[leaf]])
+        else:
+            out.append(os.path.join(state_root(), leaf))
+    return out
+
+
+def update_check_verb(pdir):
+    """The 11016 signature in an installed tree: a bin file
+    named *-update-check (preflight-update-check, cli-update-
+    check, container-update-check, ...). The manager tree
+    carries none — its absence there is the derivation, not
+    an exception. Returns the verb name or None."""
+    bindir = os.path.join(pdir, "bin")
+    try:
+        names = sorted(os.listdir(bindir))
+    except OSError:
+        return None
+    for name in names:
+        if name.endswith("-update-check") and os.path.isfile(
+                os.path.join(bindir, name)):
+            return name
+    return None
+
 
 def result(item, grade, detail="", remedy=None, label=None,
            rid=None, source=None):
@@ -825,13 +943,244 @@ def probe_fleet_index(item, ctx):
     return [result(item, "PASS", origin)]
 
 
+def _aspect(gen, suffix, word, grade, detail, remedy="",
+            source=""):
+    """One derived aspect row under a fleet entry's main row.
+    Aspect rows are optional-class by construction: they grade
+    coverage facts (a registration, a state dir, a persisted
+    check), and none of them may flip the run's verdict — the
+    main row carries the required grades."""
+    row = result(gen, grade, detail, remedy=remedy,
+                 label="%s — %s" % (gen["label"], word),
+                 rid="%s:%s" % (gen["id"], suffix),
+                 source=source)
+    row["gradeClass"] = "optional"
+    return row
+
+
+def _fleet_registration_row(gen, e, pid, pdir, ctx):
+    """Registration: the installed chat-surface.json against
+    the published tree the manager's clone carries — the
+    container's own distinction (SOM-DOC-11054 §3, the God's
+    View states): a stale copy (published carries a
+    registration this install predates) is a different fact
+    from registered-nowhere, and the two never share a row."""
+    src = "installed chat-surface.json + the manager's clone " \
+          "of the published tree (%s) — the container's " \
+          "registration rule (SOM-DOC-11054 §3)" \
+          % ctx.manager_clone_dir(pid)
+    reg_path = os.path.join(pdir, "chat-surface.json")
+    if os.path.isfile(reg_path):
+        reg = read_json_file(reg_path)
+        if reg is None:
+            return _aspect(
+                gen, "registration", "registration", "UNKNOWN",
+                "chat-surface.json is present at %s but "
+                "unreadable, so the registration cannot be "
+                "graded" % reg_path, source=src)
+        if not isinstance(reg, dict):
+            return _aspect(
+                gen, "registration", "registration", "UNKNOWN",
+                "chat-surface.json parses to a non-object, so "
+                "the registration cannot be graded",
+                source=src)
+        section = reg.get("container")
+        if isinstance(section, dict):
+            return _aspect(
+                gen, "registration", "registration", "PASS",
+                "registered: chat-surface.json carries a "
+                "container section (content %s)"
+                % section.get("content", "?"), source=src)
+        return _aspect(
+            gen, "registration", "registration", "PASS",
+            "registered chat surface; no container section — "
+            "not container-hosted", source=src)
+    clone = ctx.manager_clone_dir(pid)
+    clone_reg = os.path.join(clone, "chat-surface.json")
+    if os.path.isfile(clone_reg):
+        creg = read_json_file(clone_reg)
+        if not isinstance(creg, dict):
+            return _aspect(
+                gen, "registration", "registration", "UNKNOWN",
+                "the published clone's chat-surface.json is "
+                "unreadable, so the published side cannot be "
+                "graded", source=src)
+        return _aspect(
+            gen, "registration", "registration", "OPTIONAL",
+            "stale copy: the published tree carries a "
+            "registration (surface %s) this installed copy "
+            "predates" % creg.get("surface", "?"),
+            remedy="Update the plugin to the published build "
+                   "(its own Update button, or: somacomarchy "
+                   "update %s) and the registration lands with "
+                   "it." % pid,
+            source=src)
+    if os.path.isdir(clone):
+        detail = "no registration published — the published " \
+                 "tree carries no chat-surface.json; not a " \
+                 "chat surface"
+        if pid == "somacomarchy.removeyourdata":
+            detail += " — index note: the imbued build lives " \
+                      "on branch imbuement-first-class, " \
+                      "which the manager's clone does not " \
+                      "carry; read this row with that note"
+        return _aspect(gen, "registration", "registration",
+                       "PASS", detail, source=src)
+    return _aspect(
+        gen, "registration", "registration", "UNKNOWN",
+        "the manager's clone of this repo is not on this box "
+        "(no %s), so the published side cannot be read and "
+        "the installed copy's missing registration cannot be "
+        "graded" % clone,
+        remedy="Refresh the manager (its fetch clones every "
+               "fleet repo), then re-run.",
+        source=src)
+
+
+def _fleet_state_row(gen, pid, ctx):
+    src = "the plugin's own state_dir record, mirrored in " \
+          "the fleet state table (preflightlib) + the state " \
+          "root listing"
+    paths = state_paths_for(pid)
+    if paths is None:
+        return _aspect(
+            gen, "state", "state dir", "UNKNOWN",
+            "no state-dir record for %s in the fleet state "
+            "table, so this plugin's state cannot be graded "
+            "until its record lands" % pid, source=src)
+    present = [p for p in paths if os.path.isdir(p)]
+    if not present:
+        return _aspect(
+            gen, "state", "state dir", "OPTIONAL",
+            "no state dir yet (expected at %s) — the plugin "
+            "has not run on this box" % ", ".join(paths),
+            source=src)
+    parts = []
+    for p in paths:
+        leaf = os.path.basename(p.rstrip("/"))
+        if os.path.isdir(p):
+            parts.append("%s: %d bytes" % (leaf, dir_bytes(p)))
+        else:
+            parts.append("%s: not created yet" % leaf)
+    return _aspect(gen, "state", "state dir", "PASS",
+                   "state dir(s) — %s" % "; ".join(parts),
+                   source=src)
+
+
+def _fleet_update_row(gen, pid, pdir, ctx):
+    """The update contract's persisted state, for the plugins
+    whose installed tree carries the contract's verbs. No
+    verb in the tree derives no row — the tree is the record
+    (the manager carries no *-update-check, by design)."""
+    verb = update_check_verb(pdir)
+    if verb is None:
+        return None
+    src = "the installed tree's bin/%s (the SOM-DOC-11016 " \
+          "verb) + the persisted update-check.json in the " \
+          "plugin's state dir" % verb
+    paths = state_paths_for(pid)
+    if paths is None:
+        return _aspect(
+            gen, "update", "update check", "UNKNOWN",
+            "the tree carries %s but no state-dir record for "
+            "%s exists in the fleet state table, so the "
+            "persisted check cannot be located" % (verb, pid),
+            source=src)
+    state_file = os.path.join(paths[0], "update-check.json")
+    if not os.path.isfile(state_file):
+        return _aspect(
+            gen, "update", "update check", "OPTIONAL",
+            "no update check has run from this panel yet; "
+            "bin/%s persists its result to %s"
+            % (verb, state_file), source=src)
+    data = read_json_file(state_file)
+    if not isinstance(data, dict):
+        return _aspect(
+            gen, "update", "update check", "UNKNOWN",
+            "update-check.json is present at %s but "
+            "unreadable, so the persisted state cannot be "
+            "graded" % state_file, source=src)
+    plugin = data.get("plugin") or {}
+    return _aspect(
+        gen, "update", "update check", "PASS",
+        "last update check %s: %s (installed %s, latest %s)"
+        % (data.get("checkedAt", "at an unrecorded time"),
+           data.get("state", plugin.get("state", "?")),
+           plugin.get("current", "?"),
+           plugin.get("latest", "?")),
+        source=src)
+
+
+def _fleet_backups_row(gen, pid, pdir, ctx):
+    """Snapshots: the 11016 apply verb copies the installed
+    tree into <state dir>/backups/<timestamp>/ before it
+    replaces anything, so a verb-carrying plugin that has
+    applied an update on this box has that dir. Absence is
+    a state (no update applied yet), never a defect."""
+    verb = update_check_verb(pdir)
+    if verb is None:
+        return None
+    src = "the SOM-DOC-11016 apply verb's snapshot dir " \
+          "(<state dir>/backups/<timestamp>)"
+    paths = state_paths_for(pid)
+    if paths is None:
+        return _aspect(
+            gen, "backups", "update snapshots", "UNKNOWN",
+            "no state-dir record for %s in the fleet state "
+            "table, so its snapshot dir cannot be located"
+            % pid, source=src)
+    bdir = os.path.join(paths[0], "backups")
+    if not os.path.isdir(bdir):
+        return _aspect(
+            gen, "backups", "update snapshots", "OPTIONAL",
+            "no update snapshot yet at %s — no update has "
+            "been applied through the contract on this box"
+            % bdir, source=src)
+    try:
+        names = sorted(n for n in os.listdir(bdir)
+                       if os.path.isdir(os.path.join(bdir, n)))
+    except OSError:
+        names = []
+    return _aspect(
+        gen, "backups", "update snapshots", "PASS",
+        "%d snapshot(s), %d bytes in %s (newest %s)"
+        % (len(names), dir_bytes(bdir), bdir,
+           names[-1] if names else "none"),
+        source=src)
+
+
+def _fleet_aspect_rows(gen, e, pid, pdir, ctx):
+    rows = [_fleet_registration_row(gen, e, pid, pdir, ctx),
+            _fleet_state_row(gen, pid, ctx)]
+    for helper in (_fleet_update_row, _fleet_backups_row):
+        row = helper(gen, pid, pdir, ctx)
+        if row is not None:
+            rows.append(row)
+    return rows
+
+
 def probe_fleet_plugins(item, ctx):
     entries, origin = ctx.fleet_index()
     if not entries:
         return []
     out = []
     pdir_root = plugins_dir()
-    for e in entries:
+    for pos, e in enumerate(entries):
+        if not isinstance(e, dict) or not e.get("id"):
+            why = "the entry is not a JSON object" \
+                if not isinstance(e, dict) else \
+                "the entry carries no id"
+            out.append(result(
+                item, "UNKNOWN",
+                "fleet index entry %d cannot be derived into "
+                "checks: %s — it is named here, never skipped "
+                "silently" % (pos, why),
+                remedy="",
+                label="Fleet index entry %d" % pos,
+                rid="%s:entry-%d" % (item["id"], pos),
+                source="the fleet index (%s)"
+                       % (origin or "origin unrecorded")))
+            continue
         pid = e.get("id", "?")
         name = e.get("name", pid)
         label = "%s (%s)" % (name, pid)
@@ -872,8 +1221,11 @@ def probe_fleet_plugins(item, ctx):
         if not os.path.isdir(pdir):
             out.append(result(
                 gen, "MISSING", "not installed",
-                remedy=e.get("install") or
-                ("omarchy plugin add %s --enable" % repo),
+                remedy="Run: somacomarchy install %s — or "
+                       "the index route: %s"
+                       % (pid, e.get("install") or
+                          ("omarchy plugin add %s --enable"
+                           % repo)),
                 source="fleet.json install route (SOM-DOC-11025)"))
             continue
         if not isinstance(man, dict) or man.get("id") != pid:
@@ -931,6 +1283,7 @@ def probe_fleet_plugins(item, ctx):
                 "not graded%s"
                 % (got_ver, ctx.shell_enabled_why(pid), drift),
                 remedy="", source=src))
+        out.extend(_fleet_aspect_rows(gen, e, pid, pdir, ctx))
     return out
 
 
@@ -1104,6 +1457,185 @@ def probe_mcp_scan(item, ctx):
                    "entries above")]
 
 
+def _cli_bin_dir():
+    """Where cli-install places the command: the CLI's own
+    seam (clilib: SOMACOMARCHY_BIN_DIR or ~/.local/bin)."""
+    return os.environ.get("SOMACOMARCHY_BIN_DIR") or \
+        os.path.join(home(), ".local", "bin")
+
+
+def _version_answer(path):
+    """The version a binary answers to --version, or None
+    when it cannot answer parseably."""
+    if not (os.path.isfile(path) and os.access(path, os.X_OK)):
+        return None
+    r = run_cmd([path, "--version"])
+    if r is None or r[0] != 0:
+        return None
+    import re
+    m = re.search(r"(\d+\.\d+\.\d+)", r[1] or "")
+    return m.group(1) if m else None
+
+
+def probe_cli_binaries(item, ctx):
+    bindir = _cli_bin_dir()
+    cli_dir = os.path.join(plugins_dir(), "somacomarchy.cli")
+    installed_bin = os.path.join(bindir, "somacomarchy")
+    tree_bin = os.path.join(cli_dir, "bin", "somacomarchy")
+    if not os.path.isdir(cli_dir):
+        if os.path.isfile(installed_bin):
+            ver = _version_answer(installed_bin)
+            return [result(
+                item, "PASS",
+                "somacomarchy %s is placed at %s; no CLI "
+                "plugin tree is installed to compare against"
+                % (ver or "(version unanswered)", installed_bin),
+                remedy="")]
+        return [result(
+            item, "OPTIONAL",
+            "the CLI plugin is not installed on this box, "
+            "so there is no command to grade", remedy="")]
+    if not os.path.isfile(installed_bin):
+        return [result(
+            item, "MISSING",
+            "the CLI plugin is installed but %s is not "
+            "placed; the panel's Install / Repair has not "
+            "run on this box" % installed_bin)]
+    if not os.path.isfile(tree_bin):
+        return [result(
+            item, "UNKNOWN",
+            "the installed CLI tree at %s carries no "
+            "bin/somacomarchy to compare the placed command "
+            "against" % cli_dir, remedy="")]
+    got = _version_answer(installed_bin)
+    want = _version_answer(tree_bin)
+    if got is None or want is None:
+        return [result(
+            item, "UNKNOWN",
+            "a --version answer could not be parsed "
+            "(installed answered %r, tree answered %r), so "
+            "currency is not graded" % (got, want), remedy="")]
+    tree_tui = os.path.join(cli_dir, "bin", "somacomarchy-tui")
+    inst_tui = os.path.join(bindir, "somacomarchy-tui")
+    if got != want:
+        return [result(
+            item, "PASS",
+            "installed %s, tree %s — version drift: the "
+            "placed command is behind the tree it was "
+            "placed from" % (got, want),
+            remedy="Run the CLI panel's Install / Repair "
+                   "(or bin/cli-install in the CLI's tree), "
+                   "or: somacomarchy update --self once the "
+                   "placed copy carries it.")]
+    if os.path.isfile(tree_tui) and not os.path.isfile(inst_tui):
+        return [result(
+            item, "PASS",
+            "somacomarchy %s is current, but the tree's "
+            "somacomarchy-tui is not placed beside it at %s "
+            "— version drift in the TUI half" % (got, inst_tui),
+            remedy="Run the CLI panel's Install / Repair "
+                   "(or bin/cli-install in the CLI's tree) "
+                   "to place the TUI beside the command.")]
+    return [result(
+        item, "PASS",
+        "somacomarchy %s placed at %s and current with the "
+        "tree%s" % (got, installed_bin,
+                    "; somacomarchy-tui placed beside it"
+                    if os.path.isfile(inst_tui) else ""),
+        remedy="")]
+
+
+def probe_cli_invocations(item, ctx):
+    path = os.path.join(state_root(), "somacomarchy-cli",
+                        "invocations.jsonl")
+    if not os.path.isfile(path):
+        return [result(
+            item, "OPTIONAL",
+            "no invocations log at %s; the command has not "
+            "run on this box" % path, remedy="")]
+    rows = read_jsonl_tail(path, limit=100000)
+    newest = ""
+    if rows and isinstance(rows[-1], dict):
+        newest = rows[-1].get("ts") or rows[-1].get("time") or ""
+    return [result(
+        item, "PASS",
+        "%s — %d invocation(s) recorded%s"
+        % (path, len(rows),
+           (", newest %s" % newest) if newest else ""),
+        remedy="")]
+
+
+def probe_container_records(item, ctx):
+    cdir = os.environ.get("CONTAINER_STATE_DIR") or \
+        os.path.join(state_root(), "container")
+    path = os.path.join(cdir, "records.jsonl")
+    installed = os.path.isdir(os.path.join(
+        plugins_dir(), "somacomarchy.container"))
+    if not os.path.isfile(path):
+        return [result(
+            item, "OPTIONAL",
+            "no session records at %s — %s"
+            % (path, "the container is installed but has "
+                     "recorded no sessions yet" if installed
+                     else "the container is not installed on "
+                          "this box"),
+            remedy="")]
+    rows = read_jsonl_tail(path, limit=100000)
+    seq = ""
+    if rows and isinstance(rows[-1], dict) \
+            and rows[-1].get("seq") is not None:
+        seq = ", newest seq %s" % rows[-1]["seq"]
+    return [result(item, "PASS",
+                   "%s — %d record(s)%s" % (path, len(rows), seq),
+                   remedy="")]
+
+
+def probe_container_fleet(item, ctx):
+    cdir = os.path.join(plugins_dir(), "somacomarchy.container")
+    if not os.path.isdir(cdir):
+        return [result(
+            item, "OPTIONAL",
+            "the container is not installed on this box, so "
+            "the fleet's host probe cannot answer")]
+    verb = os.path.join(cdir, "bin", "container-fleet")
+    if not os.path.isfile(verb):
+        return [result(
+            item, "UNKNOWN",
+            "the container is installed but bin/container-"
+            "fleet is absent — a partial install or a "
+            "pre-God's-View build, so the host's fleet view "
+            "cannot be graded",
+            remedy="Update the container (its own Update "
+                   "button, or: somacomarchy update "
+                   "somacomarchy.container).")]
+    r = run_cmd([verb], timeout=20)
+    data = None
+    if r is not None and r[0] == 0:
+        try:
+            data = json.loads(r[1])
+        except ValueError:
+            data = None
+    rows = data.get("fleet") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return [result(
+            item, "UNKNOWN",
+            "bin/container-fleet did not answer with its "
+            "fleet view (%s), so the host's view is not "
+            "graded" % ("exit %s" % r[0] if r else "no answer"),
+            remedy="")]
+    states = {}
+    for row in rows:
+        if isinstance(row, dict):
+            states[row.get("state", "?")] = \
+                states.get(row.get("state", "?"), 0) + 1
+    return [result(
+        item, "PASS",
+        "the host's fleet view answers: %d row(s) — %s"
+        % (len(rows), ", ".join("%s %d" % (k, states[k])
+                                for k in sorted(states))),
+        remedy="")]
+
+
 PROBES = {
     "which": probe_which,
     "which-all": probe_which_all,
@@ -1126,6 +1658,10 @@ PROBES = {
     "aliases-block": probe_aliases_block,
     "forma-mcp": probe_forma_mcp,
     "mcp-scan": probe_mcp_scan,
+    "cli-binaries": probe_cli_binaries,
+    "cli-invocations": probe_cli_invocations,
+    "container-records": probe_container_records,
+    "container-fleet": probe_container_fleet,
 }
 
 
@@ -1158,7 +1694,11 @@ def run_checks(selected_ids=None):
             res = dict(res)
             res["sectionTitle"] = sections.get(res["section"],
                                                res["section"])
-            res["gradeClass"] = item.get("gradeClass", "")
+            # A generated row may carry its own grade class
+            # (the fleet aspect rows are optional-class by
+            # construction); seed rows take the entry's.
+            if not res.get("gradeClass"):
+                res["gradeClass"] = item.get("gradeClass", "")
             results.append(res)
     counts = {}
     for res in results:
@@ -1270,7 +1810,8 @@ def run_one(item):
         res = dict(res)
         res["sectionTitle"] = sections.get(res["section"],
                                            res["section"])
-        res["gradeClass"] = item.get("gradeClass", "")
+        if not res.get("gradeClass"):
+            res["gradeClass"] = item.get("gradeClass", "")
         out.append(res)
     return out
 

@@ -6,12 +6,16 @@
 # proving the PASS paths the build VM cannot prove (this VM is
 # not an Omarchy box). The fleet index staged is the pinned
 # fixture copy (tests/fleet-fixture.json, the 8-entry index of
-# the SOM-DOC-11036 runs), so the run expands to exactly 52
+# the SOM-DOC-11036 runs), so the run expands to exactly 79
 # items (47 through v0.1.0, plus the five v0.1.1 toolchain
-# entries). Everything lives in a mktemp dir and is removed on
-# exit. The one deliberate imperfection: the installed Tessera
-# manifest reads 0.11.0 while the index claims 0.12.0, proving
-# the version drift detail line. Its grade stays PASS by design.
+# entries, the five v0.3.0 tree items, and the 22 v0.3.0
+# generated aspect rows the fleet generator derives for the
+# six installed plugins). Grades clean: PASS 65 · MISSING 0 ·
+# OPTIONAL 8 · UNKNOWN 0 · MANUAL 6, exit 0. Everything lives
+# in a mktemp dir and is removed on exit. The one deliberate
+# imperfection: the installed Tessera manifest reads 0.11.0
+# while the index claims 0.12.0, proving the version drift
+# detail line. Its grade stays PASS by design.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 FIX="$(mktemp -d)"
@@ -68,14 +72,45 @@ mkplugin() {
   printf '{"id": "%s", "version": "%s", "kinds": ["service", "panel"]}\n' \
     "$1" "$2" > "$H/.config/omarchy/plugins/$1/manifest.json"
 }
+mkbin() {
+  mkdir -p "$H/.config/omarchy/plugins/$1/bin"
+  printf '#!/bin/sh\nexit 0\n' > "$H/.config/omarchy/plugins/$1/bin/$2"
+  chmod +x "$H/.config/omarchy/plugins/$1/bin/$2"
+}
+# v0.3.0: the generated coverage reads the installed trees'
+# own records — a *-update-check bin is the 11016 signature
+# (the manager carries none, by design) and a
+# chat-surface.json is the registration. Conversation's
+# installed copy predates its registration; its published
+# clone (below) carries one — the stale-copy case.
 mkplugin somacomarchy.tessera 0.11.0
+mkbin somacomarchy.tessera tessera-update-check
+printf '%s' '{"surface": "tessera", "displayName": "Tessera", "container": {"content": "Content.qml", "capabilities": ["detach"]}}' \
+  > "$H/.config/omarchy/plugins/somacomarchy.tessera/chat-surface.json"
 mkplugin somacomarchy.removeyourdata 0.5.0
+mkbin somacomarchy.removeyourdata ryd-update-check
 mkplugin somacomarchy.conversation 0.1.0
+mkbin somacomarchy.conversation conversation-update-check
 mkplugin somacomarchy.imbuuid-mem 0.1.0
+mkbin somacomarchy.imbuuid-mem mem-update-check
 mkplugin somacomarchy.forma 0.2.0
+mkbin somacomarchy.forma forma-update-check
+printf '%s' '{"surface": "forma", "displayName": "Forma"}' \
+  > "$H/.config/omarchy/plugins/somacomarchy.forma/chat-surface.json"
 mkplugin somacomarchy.manager 0.1.0
 mkplugin somacomarchy.anime 0.1.0
 mkplugin nixfred.infomarchy 1.5.2
+# The manager's clones of the published trees.
+CL="$H/.local/state/omarchy/somacomarchy-manager/clones"
+for spec in "somacomarchy.tessera 0.12.0" "somacomarchy.removeyourdata 0.5.0" \
+    "somacomarchy.conversation 0.4.3" "somacomarchy.imbuuid-mem 0.2.0" \
+    "somacomarchy.forma 0.3.0" "somacomarchy.manager 0.1.1"; do
+  set -- $spec
+  mkdir -p "$CL/$1"
+  printf '{"id": "%s", "version": "%s"}\n' "$1" "$2" > "$CL/$1/manifest.json"
+done
+printf '%s' '{"surface": "conversation", "displayName": "Conversation", "container": {"content": "Content.qml", "capabilities": ["detach", "duplicate"]}}' \
+  > "$CL/somacomarchy.conversation/chat-surface.json"
 cat > "$H/.config/omarchy/shell.json" << 'JSON'
 {"plugins": [
   "somacomarchy.tessera", {"id": "somacomarchy.removeyourdata"},
@@ -107,6 +142,38 @@ for f in forma forma-mcp forma-server; do
   chmod +x "$H/.local/state/omarchy/forma/bin/$f"
 done
 printf '#!/bin/sh\nexit 0\n' > "$H/.local/bin/imbue"; chmod +x "$H/.local/bin/imbue"
+# v0.3.0 state records: persisted update checks (11016 shape),
+# one applied update's snapshot, the placed CLI + its log,
+# the container's fleet verb and record log.
+ST="$H/.local/state/omarchy"
+printf '%s\n' '{"state": "available", "checkedAt": "2026-12-02T20:00:00-07:00", "plugin": {"current": "0.11.0", "latest": "0.12.0", "state": "available"}}' \
+  > "$ST/tessera/update-check.json"
+printf '%s\n' '{"state": "current", "checkedAt": "2026-12-02T20:00:00-07:00", "plugin": {"current": "0.5.0", "latest": "0.5.0", "state": "current"}}' \
+  > "$ST/remove-your-data/update-check.json"
+mkdir -p "$ST/conversation/backups/20261202-200000"
+printf '%s\n' '{"state": "available", "checkedAt": "2026-12-02T20:00:00-07:00", "plugin": {"current": "0.1.0", "latest": "0.4.3", "state": "available"}}' \
+  > "$ST/conversation/update-check.json"
+printf '%s\n' '{"id": "somacomarchy.conversation", "version": "0.1.0"}' \
+  > "$ST/conversation/backups/20261202-200000/manifest.json"
+CLI="$H/.config/omarchy/plugins/somacomarchy.cli"
+mkdir -p "$CLI/bin"
+printf '%s\n' '{"id": "somacomarchy.cli", "version": "0.2.0"}' > "$CLI/manifest.json"
+for name in somacomarchy somacomarchy-tui; do
+  printf '#!/bin/sh\necho "somacomarchy 0.2.0"\n' > "$CLI/bin/$name"
+  printf '#!/bin/sh\necho "somacomarchy 0.2.0"\n' > "$H/.local/bin/$name"
+  chmod +x "$CLI/bin/$name" "$H/.local/bin/$name"
+done
+mkdir -p "$ST/somacomarchy-cli" "$ST/container" \
+  "$H/.config/omarchy/plugins/somacomarchy.container/bin"
+printf '%s\n%s\n' '{"ts": "2026-12-02T20:00:00-07:00", "verb": "list"}' \
+  '{"ts": "2026-12-02T20:05:00-07:00", "verb": "check"}' \
+  > "$ST/somacomarchy-cli/invocations.jsonl"
+printf '%s\n%s\n%s\n' '{"seq": 1, "act": "admit"}' '{"seq": 2, "act": "ask"}' \
+  '{"seq": 3, "act": "close"}' > "$ST/container/records.jsonl"
+printf '%s\n' '#!/bin/sh' > "$H/.config/omarchy/plugins/somacomarchy.container/bin/container-fleet"
+printf '%s\n' "printf '%s\\n' '{\"fleet\": [{\"panelId\": \"somacomarchy.conversation\", \"state\": \"registered\"}, {\"panelId\": \"somacomarchy.preflight\", \"state\": \"admitted\"}]}'" \
+  >> "$H/.config/omarchy/plugins/somacomarchy.container/bin/container-fleet"
+chmod +x "$H/.config/omarchy/plugins/somacomarchy.container/bin/container-fleet"
 cat > "$H/.bashrc" << 'RC'
 # fixture rc
 export EDITOR=vim

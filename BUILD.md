@@ -710,3 +710,154 @@ now says so as PASS-with-drift plus the Update remedy,
 instead of burying the drift inside a false MISSING. The
 MISSING count drops to the genuinely missing required
 items only.
+
+## v0.3.0 — fleet-derived coverage (2026-12-02)
+
+Founder order, 2026-12-02 ~22:50 PT: "all of the
+somacomarchy directory tree etc, and everything needs to
+be a part of the preflight — so that needs to be more
+robust." The checklist stops being a hand-maintained
+roster for fleet matters: **fleet checks are generated
+from the fleet's own records at run time**, so a plugin
+joins preflight's coverage the day it joins the index,
+with no preflight release and no seed edit.
+
+### The design evidence: two roster-rot lessons
+
+Both landed the same evening, and both are the same
+failure — a hand-kept roster standing in for the fleet's
+own records, rotting silently:
+
+- **The CLI's stale built-in table.** The somacomarchy
+  CLI shipped with a hand-maintained panel table in its
+  own source; the fleet moved (the container joined, the
+  CLI itself joined) and the table did not. v0.2.0 of the
+  CLI made its rows fleet-data-driven; preflight v0.3.0
+  takes the same lesson on the checker side.
+- **The fictional shell.json fixture (pre-v0.2.5).**
+  Preflight's own fixture wrote a shell.json shape the
+  shell never writes, so the suite proved a fiction and
+  the probe graded every enabled plugin MISSING on the
+  real box. A roster that is *derived* from the records
+  cannot drift from them the way a roster that is
+  *copied* from them does — the derivation reads the
+  same bytes the shell, the manager and the plugins
+  themselves read.
+
+### What is generated
+
+The `fleet-plugins` generator keeps its main row per
+index entry — installed (plugin dir + manifest),
+enabled (the v0.2.5 `plugins[]` minus
+`disabledPlugins[]` rule), version vs index (drift is
+PASS-with-drift with the fleet's update verb as remedy)
+— and for every **installed** plugin with a readable
+manifest it appends aspect rows derived from the
+plugin's own records. Aspect rows are optional-class by
+construction: they never grade MISSING and never flip
+the verdict; they exist to be read.
+
+| Aspect row | Source record | Grades |
+|---|---|---|
+| `:registration` | installed `chat-surface.json` vs the published tree in the manager's clone (`$MANAGER_STATE/clones/<id>/chat-surface.json`) | container section → PASS; surface-only → PASS; installed lacks it, clone carries it → OPTIONAL stale copy + `somacomarchy update <id>` remedy; clone carries none → PASS (the RYD row appends the branch caveat: the imbued build lives on `imbuement-first-class`, which the clone does not carry); clone absent → UNKNOWN + manager-refresh remedy; installed registration unreadable → UNKNOWN |
+| `:state` | the plugin's state-dir record (the leaf table in `preflightlib`, mirroring each plugin's own `state_dir()` — the same reads the v0.2.5 probe made by hand) | present → PASS with the byte footprint per leaf; none present → OPTIONAL; no record for the plugin → UNKNOWN naming the gap (the table's honest edge: a brand-new plugin's row says exactly what is missing) |
+| `:update` | `<state leaf>/update-check.json`, the persisted SOM-DOC-11016 check — derived only for plugins whose installed tree carries a `*-update-check` bin (the contract's signature; the manager tree carries none, so no row derives) | present → PASS with state, current, latest, checkedAt; absent → OPTIONAL; unparseable → UNKNOWN |
+| `:backups` | `<state leaf>/backups/` (the contract's snapshot dir) | present → PASS (count, bytes, newest); absent → OPTIONAL |
+
+Robustness rules, generalized from v0.2.5: every
+generated row names its source record in its detail; an
+unreadable source grades UNKNOWN with the reason, never
+MISSING; **the generator skips nothing silently** — an
+index entry that is not an object, or carries no id,
+emits one UNKNOWN row (`fleet-plugins:entry-<pos>`)
+naming why, and a not-installed plugin derives no aspect
+rows (its install row is the whole statement). Remedies
+prefer the fleet's own verbs: `somacomarchy install
+<id>`, `somacomarchy update <id>`, the plugin's own
+update verb.
+
+### The tree, as seed items
+
+Five seed items cover the directory contract itself
+(they derive from no single fleet record, so they stay
+seed — see below):
+
+- `plugins-dir` (fleet, required): `~/.config/omarchy/
+  plugins/` itself is a checked item now.
+- `container-fleet` (fleet, optional): runs the
+  installed container's own `bin/container-fleet` verb
+  and grades its answer (row count by state) — the host
+  plugin's fleet view is part of the checklist.
+- `container-records` (state, optional): the container's
+  `records.jsonl` — count and newest seq.
+- `cli-binaries` (state, required, remedy-bearing): the
+  placed `~/.local/bin/somacomarchy` version vs the CLI
+  plugin tree's copy, plus `somacomarchy-tui` presence;
+  the remedy is the CLI plugin's own `bin/cli-install`.
+  The CLI plugin not installed grades OPTIONAL (the
+  fleet predates it); installed but unplaced grades
+  MISSING.
+- `cli-invocations` (state, optional): the CLI's
+  `invocations.jsonl` — count and newest timestamp.
+
+The mem store's check is unchanged and stays what it
+always was: a read of the store's head (the `mem-db`
+count probe) — the "writable probe" is a read, stated
+plainly; preflight writes nothing into any plugin's
+store.
+
+### What remains seed, and why
+
+Everything that derives from no fleet record stays a
+seed item with unchanged behavior: the toolchain (git,
+jq, sqlite3, cargo/rustc, node, flock, ffmpeg, Blender,
+the pinned Chrome), the box items (CUDA, capture route,
+the Wayland seat), the service probes (Tessera serve,
+RYD serve — reachability is a live act, not a record),
+and the shell's own record checks. The seed grew 45 →
+50 items; the generated coverage is unbounded by the
+seed — it is exactly as large as the fleet on the box.
+
+### Parity
+
+The skill checker (SOM-DOC-11036) is unchanged and the
+parity discipline holds by the v0.1.1 mechanism,
+extended: plugin and skill emit identical (section,
+label, grade) sequences modulo the named plugin-only
+rows — the five v0.1.1 toolchain labels, the five v0.3.0
+tree labels, and the generated aspect ids, which the
+filter matches by id shape (`fleet-plugins:<id>:
+<aspect>`), never by label, so no shared row can hide
+behind it. The fixture parity test asserts the generated
+id set exactly (22 rows for the fixture's six installed
+plugins: four aspects × five verb-carrying plugins, two
+for the manager).
+
+### Tests
+
+42 tests (37 prior + 5 new), all green on the final
+bytes, tree and fresh clone. The headline test is the
+generation property itself (`TestFleetGeneration`): a
+fixture index entry for `somacomarchy.newpanel` — a
+plugin in no table and no seed — produces its main row
+plus its registration and state rows with no code
+change, the state row grading UNKNOWN and naming the
+missing state-dir record; malformed entries produce
+their named UNKNOWN rows; the registration-unreadable
+and update-unparseable branches grade UNKNOWN; an absent
+state dir grades OPTIONAL. The fixture run is 79 items:
+PASS 65 · OPTIONAL 8 · MANUAL 6, exit 0 (52 at v0.2.5).
+`tests/run-fixture.sh` mirrors the same box and prints
+the same totals.
+
+**Remainders, stated:** the plugin dist zip at the repo
+root is stale (pre-0.2.0); the panel QML is untouched —
+the runner's JSON is the panel's only input, so the new
+rows render through the existing list, but panel
+rendering of the generated rows is UNVERIFIED until the
+box. The state-leaf table is the one hand-kept record
+left in the generator: it mirrors each plugin's own
+`state_dir()` and a plugin missing from it gets an
+UNKNOWN row naming exactly that, never silence — moving
+the record into the fleet index itself is the natural
+next step and is the index's call, not this build's.

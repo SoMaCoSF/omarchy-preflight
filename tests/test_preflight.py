@@ -57,11 +57,27 @@ Coverage:
     that cannot answer grades UNKNOWN with the reason,
     never MISSING. The fake-box fixture's shell.json is
     written in the shell's real shape.
+  - fleet-derived coverage (v0.3.0): the fleet rows are
+    GENERATED from the index on the box — per installed
+    plugin, aspect rows for registration (installed vs
+    the manager's clone of the published tree, stale copy
+    distinguished from registered-nowhere), state dirs,
+    the update contract's persisted check and snapshots —
+    plus the tree seed items (plugins dir, CLI binaries
+    and invocations, container records and fleet view).
+    A NEW index entry produces its rows with no code
+    change; an entry that cannot be derived emits one
+    UNKNOWN row naming why. The generated coverage is the
+    plugin's own record: parity with the skill checker is
+    asserted modulo exactly the plugin-only rows (the
+    v0.1.1 mechanism, extended to generated ids), and the
+    fixture asserts the generated id set exactly.
 """
 
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -88,6 +104,33 @@ NEW_LABELS = {"node", "flock", "ffmpeg", "Blender",
               "Chrome for Testing (pinned 157.0.8103.78)"}
 NEW_IDS = {"node", "flock", "ffmpeg", "blender",
            "chrome-for-testing"}
+
+# The v0.3.0 plugin-only coverage, same mechanism: five seed
+# items the skill checker does not carry, plus the fleet
+# aspect rows the generator derives per installed plugin
+# (their ids are structured, so the filter matches the id
+# shape — a shared row can never hide behind it, since seed
+# rows carry none of these suffixes).
+V030_LABELS = {"Plugins directory",
+               "Container fleet view (host probe)",
+               "CLI command (somacomarchy + somacomarchy-tui)",
+               "CLI invocations log",
+               "Container session records"}
+V030_SEED_IDS = {"plugins-dir", "container-fleet",
+                 "cli-binaries", "cli-invocations",
+                 "container-records"}
+GENERATED_ID = re.compile(
+    r"^fleet-plugins:.+:(registration|state|update|backups)$"
+    r"|^fleet-plugins:entry-\d+$")
+
+
+def plugin_only(item):
+    """A run row the skill checker does not emit: a named
+    plugin-only seed row (v0.1.1 / v0.3.0) or a generated
+    fleet aspect row (v0.3.0)."""
+    return item["label"] in NEW_LABELS \
+        or item["label"] in V030_LABELS \
+        or bool(GENERATED_ID.match(item["id"]))
 
 
 def run(argv, env, timeout=60):
@@ -212,21 +255,78 @@ def build_fixture(root):
         home, ".local/state/omarchy/somacomarchy-manager/repo/"
         "fleet.json"))
 
-    def mkplugin(pid, version):
+    def mkplugin(pid, version, bins=(), registration=None):
         d = os.path.join(home, ".config/omarchy/plugins", pid)
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "manifest.json"), "w") as fh:
             fh.write('{"id": "%s", "version": "%s", "kinds": '
                      '["service", "panel"]}\n' % (pid, version))
+        for name in bins:
+            bdir = os.path.join(d, "bin")
+            os.makedirs(bdir, exist_ok=True)
+            path = os.path.join(bdir, name)
+            with open(path, "w") as fh:
+                fh.write("#!/bin/sh\nexit 0\n")
+            os.chmod(path, 0o755)
+        if registration is not None:
+            with open(os.path.join(d, "chat-surface.json"),
+                      "w") as fh:
+                fh.write(registration)
 
-    mkplugin("somacomarchy.tessera", "0.11.0")
-    mkplugin("somacomarchy.removeyourdata", "0.5.0")
-    mkplugin("somacomarchy.conversation", "0.1.0")
-    mkplugin("somacomarchy.imbuuid-mem", "0.1.0")
-    mkplugin("somacomarchy.forma", "0.2.0")
+    # The v0.3.0 generated coverage reads the installed trees'
+    # own records: a *-update-check bin is the 11016
+    # signature (the manager tree carries none, by design —
+    # its derived absence is a fixture case), and a
+    # chat-surface.json is the registration. Tessera's
+    # installed copy is container-ready; forma's is a surface
+    # without a container section; conversation's installed
+    # copy predates its registration entirely (the stale-copy
+    # case — its published clone below carries one).
+    mkplugin("somacomarchy.tessera", "0.11.0",
+             bins=("tessera-update-check",),
+             registration='{"surface": "tessera", '
+                          '"displayName": "Tessera", '
+                          '"container": {"content": '
+                          '"Content.qml", "capabilities": '
+                          '["detach"]}}')
+    mkplugin("somacomarchy.removeyourdata", "0.5.0",
+             bins=("ryd-update-check",))
+    mkplugin("somacomarchy.conversation", "0.1.0",
+             bins=("conversation-update-check",))
+    mkplugin("somacomarchy.imbuuid-mem", "0.1.0",
+             bins=("mem-update-check",))
+    mkplugin("somacomarchy.forma", "0.2.0",
+             bins=("forma-update-check",),
+             registration='{"surface": "forma", '
+                          '"displayName": "Forma"}')
     mkplugin("somacomarchy.manager", "0.1.0")
     mkplugin("somacomarchy.anime", "0.1.0")
     mkplugin("nixfred.infomarchy", "1.5.2")
+
+    # The manager's clones of the published trees (its fetch
+    # clones every fleet repo into clones/<id>/): the
+    # registration aspect reads the published side here.
+    # Conversation's clone carries the registration its
+    # installed copy predates; the rest carry none.
+    clones = os.path.join(home, ".local/state/omarchy/"
+                          "somacomarchy-manager/clones")
+    for pid, version in (("somacomarchy.tessera", "0.12.0"),
+                         ("somacomarchy.removeyourdata", "0.5.0"),
+                         ("somacomarchy.conversation", "0.4.3"),
+                         ("somacomarchy.imbuuid-mem", "0.2.0"),
+                         ("somacomarchy.forma", "0.3.0"),
+                         ("somacomarchy.manager", "0.1.1")):
+        d = os.path.join(clones, pid)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "manifest.json"), "w") as fh:
+            fh.write('{"id": "%s", "version": "%s"}\n'
+                     % (pid, version))
+    with open(os.path.join(clones, "somacomarchy.conversation",
+                           "chat-surface.json"), "w") as fh:
+        fh.write('{"surface": "conversation", '
+                 '"displayName": "Conversation", '
+                 '"container": {"content": "Content.qml", '
+                 '"capabilities": ["detach", "duplicate"]}}')
     # shell.json in the shell's real shape (the tessera probe's
     # rule, INFOMARCHY-HOOKS §4.2): enablement is membership in
     # plugins[] minus disabledPlugins[]; entries are id strings
@@ -286,6 +386,74 @@ def build_fixture(root):
     with open(imbue, "w") as fh:
         fh.write("#!/bin/sh\nexit 0\n")
     os.chmod(imbue, 0o755)
+
+    # v0.3.0 state records the generated aspects grade:
+    # persisted update checks (the 11016 shape: top-level
+    # state + checkedAt, plugin.current/latest), one applied
+    # update's snapshot dir, and the CLI + container records.
+    def write(path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text)
+
+    state = os.path.join(home, ".local/state/omarchy")
+    write(os.path.join(state, "tessera/update-check.json"),
+          '{"state": "available", "checkedAt": '
+          '"2026-12-02T20:00:00-07:00", "plugin": {"current": '
+          '"0.11.0", "latest": "0.12.0", "state": '
+          '"available"}}\n')
+    write(os.path.join(state,
+                       "remove-your-data/update-check.json"),
+          '{"state": "current", "checkedAt": '
+          '"2026-12-02T20:00:00-07:00", "plugin": {"current": '
+          '"0.5.0", "latest": "0.5.0", "state": "current"}}\n')
+    write(os.path.join(state, "conversation/update-check.json"),
+          '{"state": "available", "checkedAt": '
+          '"2026-12-02T20:00:00-07:00", "plugin": {"current": '
+          '"0.1.0", "latest": "0.4.3", "state": '
+          '"available"}}\n')
+    write(os.path.join(state, "conversation/backups/"
+                       "20261202-200000/manifest.json"),
+          '{"id": "somacomarchy.conversation", '
+          '"version": "0.1.0"}\n')
+    # The CLI, placed and current: the plugin tree in the
+    # plugins dir, the command + TUI in ~/.local/bin answering
+    # the same version, and the command's invocations log.
+    cli = os.path.join(home, ".config/omarchy/plugins",
+                       "somacomarchy.cli")
+    write(os.path.join(cli, "manifest.json"),
+          '{"id": "somacomarchy.cli", "version": "0.2.0"}\n')
+    for name in ("somacomarchy", "somacomarchy-tui"):
+        path = os.path.join(cli, "bin", name)
+        write(path, '#!/bin/sh\necho "somacomarchy 0.2.0"\n'
+              if name == "somacomarchy" else
+              "#!/bin/sh\nexit 0\n")
+        os.chmod(path, 0o755)
+        path = os.path.join(home, ".local/bin", name)
+        write(path, '#!/bin/sh\necho "somacomarchy 0.2.0"\n'
+              if name == "somacomarchy" else
+              "#!/bin/sh\nexit 0\n")
+        os.chmod(path, 0o755)
+    write(os.path.join(state, "somacomarchy-cli/"
+                       "invocations.jsonl"),
+          '{"ts": "2026-12-02T20:00:00-07:00", "verb": '
+          '"list"}\n{"ts": "2026-12-02T20:05:00-07:00", '
+          '"verb": "check"}\n')
+    # The container: its fleet verb answers, its record log
+    # carries sessions.
+    fleet_stub = os.path.join(home, ".config/omarchy/plugins",
+                              "somacomarchy.container/bin/"
+                              "container-fleet")
+    write(fleet_stub,
+          "#!/bin/sh\nprintf '%s\\n' '{\"fleet\": "
+          "[{\"panelId\": \"somacomarchy.conversation\", "
+          "\"state\": \"registered\"}, {\"panelId\": "
+          "\"somacomarchy.preflight\", \"state\": "
+          "\"admitted\"}]}'\n")
+    os.chmod(fleet_stub, 0o755)
+    write(os.path.join(state, "container/records.jsonl"),
+          '{"seq": 1, "act": "admit"}\n{"seq": 2, "act": '
+          '"ask"}\n{"seq": 3, "act": "close"}\n')
     with open(os.path.join(home, ".bashrc"), "w") as fh:
         fh.write("# fixture rc\nexport EDITOR=vim\n"
                  "# >>> somacomarchy aliases (SOM-DOC-11035) >>>\n"
@@ -334,7 +502,7 @@ class TestManifestShape(unittest.TestCase):
         data = json.load(open(os.path.join(TREE, "checks.json")))
         self.assertEqual(lib.validate_manifest(data), [])
         self.assertEqual(len(data["sections"]), 10)
-        self.assertEqual(len(data["items"]), 45)
+        self.assertEqual(len(data["items"]), 50)
 
     def test_no_item_hardcoded_in_runner(self):
         # The runner holds probe logic only: no seed item label
@@ -353,7 +521,9 @@ class TestManifestShape(unittest.TestCase):
                              % item["label"])
 
 
-# The v0.2.0 remedy actions: exactly these entries declare one.
+# The remedy actions: exactly these entries declare one
+# (v0.3.0 adds cli-binaries — the CLI plugin's own
+# installer is the fleet verb its remedy names).
 REMEDY_IDS = {
     "git", "jq", "sqlite3-cli", "sqlite3-module", "node",
     "flock", "ffmpeg", "blender", "chrome-for-testing",
@@ -361,6 +531,7 @@ REMEDY_IDS = {
     "tessera-serve", "fleet-index", "ryd-engine",
     "forma-install", "forma-mcp", "state-root",
     "captures-folder", "ryd-dashboard", "forma-server",
+    "cli-binaries",
 }
 # sha256 of the seed in the seed's own canonical form
 # (sorted keys, compact separators, ensure_ascii off) with
@@ -368,10 +539,12 @@ REMEDY_IDS = {
 # it, proving the remedyAction field is additive only. The
 # baseline was the v0.1.1 seed (3b3b879f…) through v0.2.4;
 # v0.2.5 changed two items' source text (the fleet
-# enablement rule), so the baseline is re-pinned here at
-# the v0.2.5 bytes and the additive claim runs from them.
-SEED_V011_DIGEST = "0e615c0030c42af28889d11c4d4c41533f924ba3" \
-                   "7b16751335b7c2e2be41d1ff"
+# enablement rule) and re-pinned it there; v0.3.0 adds the
+# five tree items and extends the manifest note's probe
+# vocabulary, so the baseline is re-pinned here at the
+# v0.3.0 bytes and the additive claim runs from them.
+SEED_V011_DIGEST = "52768c81c8afc0be7a3f7a248b5b2c9e3f31e58" \
+                   "d0abf91758abee346a6fa90ce"
 
 
 class TestRemedyShape(unittest.TestCase):
@@ -426,18 +599,61 @@ class TestRemedyShape(unittest.TestCase):
 
 
 class TestFixtureRun(FixtureCase):
-    def test_fixture_grades_clean_52(self):
+    def test_fixture_grades_clean_79(self):
         rc, data = self.plugin_run()
         self.assertEqual(rc, 0)
-        self.assertEqual(len(data["items"]), 52)
+        self.assertEqual(len(data["items"]), 79)
         self.assertEqual(data["counts"], {
-            "PASS": 45, "OPTIONAL": 1, "MANUAL": 6})
+            "PASS": 65, "OPTIONAL": 8, "MANUAL": 6})
         self.assertEqual(data["manifestSource"], "seed")
         grades = {i["id"]: i["grade"] for i in data["items"]}
         for nid in NEW_IDS:
             self.assertEqual(grades[nid], "PASS",
                              "new entry %s must PASS its stub"
                              % nid)
+        for nid in V030_SEED_IDS:
+            self.assertEqual(grades[nid], "PASS",
+                             "tree item %s must PASS its "
+                             "fixture records" % nid)
+        # The generated aspect rows, per installed plugin:
+        # four each for the verb-carrying five, two for the
+        # manager (its tree carries no update verb, so the
+        # update and snapshot aspects derive no row).
+        aspect = {i["id"]: i["grade"] for i in data["items"]
+                  if GENERATED_ID.match(i["id"])}
+        expected = {}
+        for pid in ("somacomarchy.tessera",
+                    "somacomarchy.removeyourdata",
+                    "somacomarchy.conversation",
+                    "somacomarchy.imbuuid-mem",
+                    "somacomarchy.forma"):
+            for suffix in ("registration", "state", "update",
+                           "backups"):
+                expected["fleet-plugins:%s:%s" % (pid, suffix)] \
+                    = None
+        for suffix in ("registration", "state"):
+            expected["fleet-plugins:somacomarchy.manager:%s"
+                     % suffix] = None
+        self.assertEqual(set(aspect), set(expected))
+        # The registration branches the fixture models:
+        # tessera container-ready, forma surface-only,
+        # conversation the stale copy (OPTIONAL), the rest
+        # registered-nowhere (PASS).
+        reg = "fleet-plugins:%s:registration"
+        self.assertEqual(aspect[reg % "somacomarchy.tessera"],
+                         "PASS")
+        self.assertEqual(aspect[reg % "somacomarchy.forma"],
+                         "PASS")
+        self.assertEqual(
+            aspect[reg % "somacomarchy.conversation"],
+            "OPTIONAL")
+        stale = [i for i in data["items"]
+                 if i["id"] == reg % "somacomarchy.conversation"]
+        self.assertIn("stale copy", stale[0]["detail"])
+        # Conversation's applied update left its snapshot.
+        self.assertEqual(
+            aspect["fleet-plugins:somacomarchy.conversation"
+                   ":backups"], "PASS")
 
     def test_parity_with_skill_checker(self):
         prc, plugin = self.plugin_run()
@@ -447,11 +663,19 @@ class TestFixtureRun(FixtureCase):
                 for i in plugin["items"]]
         theirs = [(i["section"], i["label"], i["grade"])
                   for i in skill["items"]]
-        extra = [t for t in mine if t[1] in NEW_LABELS]
-        self.assertEqual({t[1] for t in extra}, NEW_LABELS)
-        self.assertEqual(len(mine) - len(theirs), len(NEW_LABELS))
-        self.assertEqual([t for t in mine if t[1] not in NEW_LABELS],
-                         theirs)
+        extra = [i for i in plugin["items"] if plugin_only(i)]
+        seed_extra = {i["label"] for i in extra
+                      if i["id"] in NEW_IDS
+                      or i["id"] in V030_SEED_IDS}
+        self.assertEqual(seed_extra, NEW_LABELS | V030_LABELS)
+        gen_extra = {i["id"] for i in extra
+                     if GENERATED_ID.match(i["id"])}
+        self.assertEqual(len(extra),
+                         len(seed_extra) + len(gen_extra))
+        kept = [(i["sectionTitle"], i["label"], i["grade"])
+                for i in plugin["items"] if not plugin_only(i)]
+        self.assertEqual(kept, theirs)
+        self.assertEqual(len(mine) - len(theirs), len(extra))
 
     def test_receipt_absent_stated(self):
         _rc, data = self.plugin_run()
@@ -590,6 +814,185 @@ class TestFleetEnablementRule(unittest.TestCase):
         self.assertIn("manager's fetched index", row["source"])
 
 
+class TestFleetGeneration(unittest.TestCase):
+    """v0.3.0 — the generation property: the fleet rows are
+    derived from the index on the box, so a plugin joins
+    coverage the day it joins the index, and an entry the
+    generator cannot derive from is named in an UNKNOWN row
+    instead of skipped. These boxes are built per test (the
+    TestFleetEnablementRule pattern), in the shell's real
+    shapes."""
+
+    def box(self, entries, plugins=None, shell_ids=(),
+            clones=None):
+        root = tempfile.mkdtemp(prefix="preflight-gen-")
+        self.addCleanup(shutil.rmtree, root, True)
+        home = os.path.join(root, "home")
+        pdir_root = os.path.join(home, ".config", "omarchy",
+                                 "plugins")
+        os.makedirs(pdir_root)
+        for pid, spec in (plugins or {}).items():
+            d = os.path.join(pdir_root, pid)
+            os.makedirs(d)
+            with open(os.path.join(d, "manifest.json"),
+                      "w") as fh:
+                json.dump({"id": pid,
+                           "version": spec.get("version",
+                                               "1.0.0")}, fh)
+            for name in spec.get("bins", ()):
+                bdir = os.path.join(d, "bin")
+                os.makedirs(bdir, exist_ok=True)
+                path = os.path.join(bdir, name)
+                with open(path, "w") as fh:
+                    fh.write("#!/bin/sh\nexit 0\n")
+                os.chmod(path, 0o755)
+            if spec.get("registration") is not None:
+                with open(os.path.join(d, "chat-surface.json"),
+                          "w") as fh:
+                    fh.write(spec["registration"])
+            for rel, text in spec.get("state_files",
+                                      {}).items():
+                path = os.path.join(
+                    home, ".local", "state", "omarchy", rel)
+                os.makedirs(os.path.dirname(path),
+                            exist_ok=True)
+                with open(path, "w") as fh:
+                    fh.write(text)
+        with open(os.path.join(home, ".config", "omarchy",
+                               "shell.json"), "w") as fh:
+            json.dump({"plugins": list(shell_ids),
+                       "disabledPlugins": []}, fh)
+        mgr = os.path.join(root, "manager")
+        os.makedirs(os.path.join(mgr, "repo"))
+        with open(os.path.join(mgr, "repo", "fleet.json"),
+                  "w") as fh:
+            json.dump(entries, fh)
+        for pid, spec in (clones or {}).items():
+            d = os.path.join(mgr, "clones", pid)
+            os.makedirs(d)
+            with open(os.path.join(d, "manifest.json"),
+                      "w") as fh:
+                json.dump({"id": pid, "version": "9.9.9"}, fh)
+            if spec.get("registration") is not None:
+                with open(os.path.join(d, "chat-surface.json"),
+                          "w") as fh:
+                    fh.write(spec["registration"])
+        return {"HOME": home,
+                "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+                "XDG_STATE_HOME": os.path.join(home, ".local",
+                                               "state"),
+                "MANAGER_STATE_DIR": mgr}
+
+    def rows(self, env):
+        old = dict(os.environ)
+        os.environ.update(env)
+        try:
+            return lib.probe_fleet_plugins(
+                {"id": "fleet-plugins"}, lib.Ctx())
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def by_id(self, rows):
+        return {r["id"]: r for r in rows}
+
+    def test_new_entry_produces_its_items(self):
+        # The headline property: somacomarchy.newpanel is in
+        # no table and no seed — it joined the index, so the
+        # run derives its rows from the records alone. Its
+        # state aspect grades UNKNOWN naming the missing
+        # state-dir record (derived, never skipped), and no
+        # update rows derive (its tree carries no verb).
+        pid = "somacomarchy.newpanel"
+        env = self.box(
+            [{"id": pid, "name": "New Panel",
+              "version": "1.0.0",
+              "repo": "https://example.invalid/newpanel",
+              "install": "omarchy plugin add "
+                         "https://example.invalid/newpanel"}],
+            plugins={pid: {"version": "1.0.0"}},
+            shell_ids=(pid,))
+        rows = self.by_id(self.rows(env))
+        self.assertEqual(set(rows), {
+            "fleet-plugins:%s" % pid,
+            "fleet-plugins:%s:registration" % pid,
+            "fleet-plugins:%s:state" % pid})
+        self.assertEqual(rows["fleet-plugins:%s" % pid]
+                         ["grade"], "PASS")
+        state = rows["fleet-plugins:%s:state" % pid]
+        self.assertEqual(state["grade"], "UNKNOWN")
+        self.assertIn("no state-dir record", state["detail"])
+        reg = rows["fleet-plugins:%s:registration" % pid]
+        self.assertEqual(reg["grade"], "UNKNOWN")
+        self.assertIn("clone", reg["detail"])
+
+    def test_malformed_entries_named_not_skipped(self):
+        env = self.box(
+            [{"name": "NoId"}, "a-string-entry",
+             {"id": "somacomarchy.ghost", "name": "Ghost",
+              "version": "1.0.0",
+              "repo": "https://example.invalid/ghost"}])
+        rows = self.by_id(self.rows(env))
+        for pos in (0, 1):
+            row = rows["fleet-plugins:entry-%d" % pos]
+            self.assertEqual(row["grade"], "UNKNOWN")
+            self.assertIn("never skipped", row["detail"])
+        ghost = rows["fleet-plugins:somacomarchy.ghost"]
+        self.assertEqual(ghost["grade"], "MISSING")
+        # A not-installed plugin derives no aspect rows; its
+        # install row is the whole statement.
+        self.assertEqual(
+            [i for i in rows if ":registration" in i
+             or i.endswith(":state")], [])
+
+    def test_registration_unreadable_grades_unknown(self):
+        pid = "somacomarchy.conversation"
+        env = self.box(
+            [{"id": pid, "name": "Conversation",
+              "version": "0.4.3",
+              "repo": "https://example.invalid/c"}],
+            plugins={pid: {"version": "0.4.3",
+                           "registration": "{not json"}},
+            shell_ids=(pid,), clones={pid: {}})
+        rows = self.by_id(self.rows(env))
+        row = rows["fleet-plugins:%s:registration" % pid]
+        self.assertEqual(row["grade"], "UNKNOWN")
+        self.assertIn("unreadable", row["detail"])
+
+    def test_update_row_unparseable_and_state_absent(self):
+        pid = "somacomarchy.conversation"
+        env = self.box(
+            [{"id": pid, "name": "Conversation",
+              "version": "0.4.3",
+              "repo": "https://example.invalid/c"}],
+            plugins={pid: {
+                "version": "0.4.3",
+                "bins": ("conversation-update-check",),
+                "state_files": {
+                    "conversation/update-check.json":
+                        "garbage{"}}},
+            shell_ids=(pid,), clones={pid: {}})
+        rows = self.by_id(self.rows(env))
+        upd = rows["fleet-plugins:%s:update" % pid]
+        self.assertEqual(upd["grade"], "UNKNOWN")
+        self.assertIn("unreadable", upd["detail"])
+        bak = rows["fleet-plugins:%s:backups" % pid]
+        self.assertEqual(bak["grade"], "OPTIONAL")
+
+    def test_state_row_absent_grades_optional(self):
+        pid = "somacomarchy.conversation"
+        env = self.box(
+            [{"id": pid, "name": "Conversation",
+              "version": "0.4.3",
+              "repo": "https://example.invalid/c"}],
+            plugins={pid: {"version": "0.4.3"}},
+            shell_ids=(pid,), clones={pid: {}})
+        rows = self.by_id(self.rows(env))
+        row = rows["fleet-plugins:%s:state" % pid]
+        self.assertEqual(row["grade"], "OPTIONAL")
+        self.assertIn("no state dir yet", row["detail"])
+
+
 class TestSelection(FixtureCase):
     def set_state(self, key, value):
         rc, out, _ = run([os.path.join(BIN, "preflight-state"),
@@ -677,15 +1080,15 @@ class TestManifestEditing(FixtureCase):
         # The override is in force and the runner obeys it.
         rc, data = self.plugin_run()
         self.assertEqual(data["manifestSource"], "override")
-        self.assertEqual(data["manifestItems"], 46)
-        self.assertEqual(len(data["items"]), 53)
+        self.assertEqual(data["manifestItems"], 51)
+        self.assertEqual(len(data["items"]), 80)
         grades = {i["id"]: i["grade"] for i in data["items"]}
         self.assertEqual(grades["frobnicator-cli"], "PASS")
         # Remove restores the count; reset restores the seed.
         rc, out = self.manifest("remove", "--id", "frobnicator-cli")
         self.assertEqual(rc, 0)
         rc, data = self.plugin_run()
-        self.assertEqual(data["manifestItems"], 45)
+        self.assertEqual(data["manifestItems"], 50)
         rc, out = self.manifest("reset")
         self.assertEqual(rc, 0)
         rc, data = self.plugin_run()
@@ -720,10 +1123,14 @@ class TestVmParity(unittest.TestCase):
                     for i in plugin["items"]]
             theirs = [(i["section"], i["label"], i["grade"])
                       for i in skill["items"]]
+            extra = [i for i in plugin["items"]
+                     if plugin_only(i)]
+            self.assertEqual(len(mine) - len(theirs),
+                             len(extra))
             self.assertEqual(
-                len(mine) - len(theirs), len(NEW_LABELS))
-            self.assertEqual(
-                [t for t in mine if t[1] not in NEW_LABELS],
+                [(i["sectionTitle"], i["label"], i["grade"])
+                 for i in plugin["items"]
+                 if not plugin_only(i)],
                 theirs)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -770,9 +1177,9 @@ class TestUpdateCheck(unittest.TestCase):
         return json.loads(out)
 
     def test_available_current_ahead_unknown(self):
-        self.set_repo_version("0.3.0")
+        self.set_repo_version("0.3.1")
         self.assertEqual(self.check()["state"], "available")
-        self.set_repo_version("0.2.5")
+        self.set_repo_version("0.3.0")
         self.assertEqual(self.check()["state"], "current")
         self.set_repo_version("0.1.1")
         out = self.check()
@@ -804,38 +1211,38 @@ class TestUpdateCheckAuthority(TestUpdateCheck):
     def test_stale_fetch_fresh_clone_grades_available(self):
         # The device case: the fetch lags behind (CDN cache),
         # the clone reads the new release.
-        self.set_repo_version("0.3.0")
+        self.set_repo_version("0.3.1")
         out = self.check(raw=self.raw_file("0.2.1"))
         self.assertEqual(out["state"], "available")
         self.assertTrue(out["plugin"]["updateAvailable"])
-        self.assertEqual(out["plugin"]["latest"], "0.3.0")
+        self.assertEqual(out["plugin"]["latest"], "0.3.1")
         self.assertEqual(
             out["components"][0]["upstream"]["source"], "clone")
         reason = out["plugin"]["reason"]
         self.assertIn("0.2.1", reason)
-        self.assertIn("0.3.0", reason)
+        self.assertIn("0.3.1", reason)
         self.assertIn("never a veto", reason)
 
     def test_inflated_fetch_cannot_outgrade_clone(self):
         # The fetch cannot inflate the grade either: it
-        # claims 9.9.9, the clone's 0.3.0 is what grades.
-        self.set_repo_version("0.3.0")
+        # claims 9.9.9, the clone's 0.3.1 is what grades.
+        self.set_repo_version("0.3.1")
         out = self.check(raw=self.raw_file("9.9.9"))
         self.assertEqual(out["state"], "available")
-        self.assertEqual(out["plugin"]["latest"], "0.3.0")
+        self.assertEqual(out["plugin"]["latest"], "0.3.1")
         self.assertIn("9.9.9", out["plugin"]["reason"])
 
     def test_agreeing_fetch_leaves_reason_empty(self):
-        self.set_repo_version("0.3.0")
+        self.set_repo_version("0.3.1")
         out = self.check()
         self.assertEqual(out["state"], "available")
         self.assertFalse(out["plugin"]["reason"])
 
     def test_clone_failure_grades_from_fetch_failure_stated(self):
         out = self.check(repo=os.path.join(self.tmp, "nope"),
-                         raw=self.raw_file("0.3.0"))
+                         raw=self.raw_file("0.3.1"))
         self.assertEqual(out["state"], "available")
-        self.assertEqual(out["plugin"]["latest"], "0.3.0")
+        self.assertEqual(out["plugin"]["latest"], "0.3.1")
         upstream = out["components"][0]["upstream"]
         self.assertEqual(upstream["source"], "manifest")
         self.assertEqual(upstream["graded"], "fallback")
