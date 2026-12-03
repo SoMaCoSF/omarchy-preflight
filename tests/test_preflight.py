@@ -631,7 +631,7 @@ class TestUpdateCheck(unittest.TestCase):
     def test_available_current_ahead_unknown(self):
         self.set_repo_version("0.3.0")
         self.assertEqual(self.check()["state"], "available")
-        self.set_repo_version("0.2.3")
+        self.set_repo_version("0.2.4")
         self.assertEqual(self.check()["state"], "current")
         self.set_repo_version("0.1.1")
         out = self.check()

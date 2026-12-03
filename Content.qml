@@ -22,8 +22,13 @@ import qs.Commons
 // the artifact door (the container renders the declared
 // artifacts — runs, last run, verdicts — beneath it).
 //
-// Declared keys (the registration's container.keys): Ctrl+R
-// runs the checks here; Esc is the standalone panel's close.
+// Declared keys (the registration's container.keys): the
+// SOM-DOC-11058 panel map, adopted verbatim in v0.2.4 —
+// Ctrl+R runs the checks here (its declared context is the
+// Checks tab; this contained component carries the one seat,
+// so the chord is bound here directly). Escape is NOT in the
+// map: it is reserved to the container (KB4) and is not this
+// component's to declare.
 //
 // The container hands the instance context in through the
 // `containerContext` property ({surface, panelId, instanceId,

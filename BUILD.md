@@ -591,3 +591,31 @@ By ADDITION only — the standalone panel is byte-unchanged.
   fixture pin moved with it. Suite: 30/30 green on the
   migrated bytes (the 0.2.2 baseline, kept whole). QML
   rendering of Content.qml is UNVERIFIED until the box.
+
+## v0.2.4 — the 11058 keymap adopted (SOM-DOC-11058, 2026-12-02)
+
+The container registration's `keys` declaration is now this
+surface's SOM-DOC-11058 panel map, verbatim from
+`keybindings/somacomarchy.preflight.json`: thirteen entries
+— Alt+1..5 tab seats (Checks / Results / Manifest / State /
+Docs), Ctrl+R run under its Checks-tab context, Ctrl+Return
+remedy under its Results-tab context, list navigation
+(Down / Up / j / k) under the list-focused context, and the
+fleet update pair Ctrl+U / Ctrl+Shift+U on the State seat —
+each entry at the full KB2 shape.
+
+What it replaces: the two v0.2.3 declarations (Ctrl+R run;
+Esc close). The Esc entry is DROPPED, not moved: Escape is
+reserved to the container (KB4) and was never this surface's
+to declare — the defect the audit exists to catch, found in
+our own first map. Ctrl+R survives with its context made
+explicit. `Content.qml`'s header comment now says so; its
+Ctrl+R Shortcut is unchanged (the contained component
+carries the one seat the context names).
+
+- manifest version 0.2.3 → 0.2.4; the update suite's repo
+  fixture pin moved with it. Suite: 30/30 green on the final
+  bytes (the baseline kept whole). The container's popup
+  (v0.1.1) renders this map when a preflight instance is
+  displayed, contexts as qualifiers. QML rendering remains
+  UNVERIFIED until the box.
