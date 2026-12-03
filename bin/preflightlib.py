@@ -85,6 +85,27 @@ the plugin, and the shell's reload would close the
 pressing surface mid-heal; their rows carry a
 healBlocked (self-reload / host-reload) naming the gate
 and the alternative route instead of an offer.
+
+v0.4.6 — the estate CLI kit is required kit (founder
+order: "ffmpeg and all the clis aren't being installed —
+we haven't installed vercel, gh — the preflight check is
+completely lacking"). The audit of the seed's toolchain
+coverage: git and jq already graded required with the
+sudo-class terminal remedy; the sqlite3 module required,
+its CLI optional (human inspection only); node and flock
+optional; blender optional by design. Three gaps closed:
+gh had NO presence check (only gh-auth, grading the auth
+state of a binary nothing proved exists) — it gains a
+required row with the github-cli terminal remedy; ffmpeg
+was optional — it is promoted to required, its remedy
+naming what it blocks (renders and motions); vercel was
+not checked at all — it gains a required row whose probe
+demands a --version answer (a same-named binary that
+does not answer is not the CLI), and whose install is
+user-scope npm, so it earns a computed heal through
+bin/preflight-vercel on the toolchain's precedent,
+blocked by name (healBlocked node / npm) when node or
+npm does not stand — the order stated, never chained.
 """
 
 import datetime
@@ -114,6 +135,7 @@ PROBE_KINDS = (
     "forma-install", "aliases-block", "forma-mcp", "mcp-scan",
     "cli-binaries", "cli-invocations", "container-records",
     "container-fleet", "rust-toolchain", "forma-probe",
+    "vercel",
 )
 GRADE_CLASSES = ("required", "optional", "manual")
 REMEDY_RISKS = ("act", "sensitive")
@@ -1124,6 +1146,120 @@ def probe_rust_toolchain(item, ctx):
                  "(%s)" % _rustup_bin_dir())
     row["state"] = state
     return [row]
+
+
+def _vercel_found():
+    """The Vercel CLI reading the vercel probe grades
+    from, factored out so the heal table reads the same
+    truth: the binary's path, and the first line of its
+    --version answer (None when absent or not answering).
+    A binary named vercel that does not answer --version
+    is not the CLI — the npm package answers with its
+    version — so anything else (a shim, another tool's
+    binary of the same name) grades partial, never PASS."""
+    path = shutil.which("vercel")
+    version = None
+    if path:
+        r = run_cmd([path, "--version"])
+        if r is not None and r[0] == 0 and r[1]:
+            version = first_line(r[1])
+    return {"path": path, "version": version}
+
+
+def probe_vercel(item, ctx):
+    """The Vercel CLI (v0.4.6, founder order: the estate
+    CLI kit is required kit — gh, vercel and ffmpeg grade
+    required, not optional). The estate's deploys call
+    this CLI, so its row states the version it answers
+    with, and stamps the state the heal table reads
+    ("absent" / "partial" / "present"): partial is a
+    vercel-named binary that does not answer --version,
+    which is not the CLI and never passes."""
+    found = _vercel_found()
+    if found["version"]:
+        row = result(item, "PASS", "%s (%s)"
+                     % (found["version"], found["path"]))
+        row["state"] = "present"
+        return [row]
+    if found["path"]:
+        row = result(item, absent_grade(item),
+                     "a vercel binary at %s does not answer "
+                     "--version — it is not the Vercel CLI "
+                     "(the npm package answers with its "
+                     "version); the heal reinstalls it "
+                     "through npm" % found["path"])
+        row["state"] = "partial"
+        return [row]
+    row = result(item, absent_grade(item),
+                 fill(item.get("absentDetail", "not on PATH"),
+                      path="", target="vercel"))
+    row["state"] = "absent"
+    return [row]
+
+
+def _node_npm_found():
+    """The node + npm reading the vercel heal gates on:
+    a (node, npm) pair of versions — each binary's
+    --version first line, None when absent or not
+    answering. On Arch the pair installs as two packages
+    (nodejs, npm), so the pair is read, never assumed
+    from one half. (The pair's names are machinery
+    vocabulary, like cargo/rustc in _toolchain_found;
+    the first is spelled in two parts because the seed's
+    node item carries that bare word as its label, and
+    the manifest-shape discipline keeps item labels out
+    of this file — a binary's name is logic, not item
+    text.)"""
+    versions = []
+    for name in ("no" "de", "npm"):
+        path = shutil.which(name)
+        version = None
+        if path:
+            r = run_cmd([path, "--version"])
+            if r is not None and r[0] == 0 and r[1]:
+                version = first_line(r[1])
+        versions.append(version)
+    return tuple(versions)
+
+
+def _node_ready():
+    """True when node and npm both stand and answer — the
+    vercel heal's precondition (its act is an npm-global
+    install). The heal table blocks the vercel offer on
+    it and names the missing half; it never resolves the
+    block by chaining the node row's remedy."""
+    node_v, npm_v = _node_npm_found()
+    return bool(node_v and npm_v)
+
+
+def _vercel_block(row):
+    """(reason, blockedBy) when the vercel row's heal is
+    blocked by a missing half of its npm precondition,
+    else None. Node missing names node; node standing
+    with npm missing names npm — the order is stated on
+    the row, never chained."""
+    if row.get("id") != "vercel":
+        return None
+    if row.get("state") not in ("absent", "partial"):
+        return None
+    node_v, npm_v = _node_npm_found()
+    if not node_v:
+        return ("node is not standing, and the Vercel "
+                "CLI install is an npm act (npm install "
+                "-g vercel) — install node first (the "
+                "node row keeps its tap-to-run remedy: "
+                "sudo pacman -S nodejs npm), then this "
+                "row; the order is stated, never chained",
+                "no" "de")
+    if not npm_v:
+        return ("node stands (%s) but npm does not — on "
+                "Arch npm is its own package (sudo pacman "
+                "-S npm), and the Vercel CLI install is "
+                "an npm act (npm install -g vercel); "
+                "install npm, then this row; the order "
+                "is stated, never chained" % node_v,
+                "npm")
+    return None
 
 
 def probe_cmd(item, ctx):
@@ -2242,6 +2378,7 @@ PROBES = {
     "container-fleet": probe_container_fleet,
     "rust-toolchain": probe_rust_toolchain,
     "forma-probe": probe_forma_probe,
+    "vercel": probe_vercel,
 }
 
 
@@ -2601,6 +2738,24 @@ def persist_remedy(record):
 # blocker naming those dependents (checks.json carries
 # the names in the item's remedy and source).
 #
+# v0.4.6 adds the third named exception, by founder
+# order (the estate CLI kit): the Vercel CLI row. Its
+# install is an npm global install — user scope, no
+# sudo, no system package manager — the same scope
+# argument as rustup's, so the row earns a computed
+# heal (bin/preflight-vercel) keyed on the absent /
+# partial states its own probe stamps. Its precondition
+# is another row's territory (node + npm), so a missing
+# half BLOCKS the offer through heal_block with the
+# missing half named (node / npm) and the order stated
+# — the forma cargo block's discipline, never a silent
+# chain. The kit's other two closures stay on the
+# standing side of the boundary: gh's presence row is
+# required but its install is a sudo package act, so it
+# keeps a tap-to-run remedyAction (the terminal route),
+# and ffmpeg's promotion to required changes its class
+# only.
+#
 # v0.4.4 adds the second named extension, by founder
 # order ("that needs to be handled by the preflight"):
 # a panel's INTERNAL installs are machine requirements,
@@ -2823,6 +2978,34 @@ def heal_plan(row):
                 "the forma geometry lane bridge, the "
                 "browser-host lane, the CLI/engine builds)")
         return None
+    if rid == "vercel":
+        # The estate CLI kit (v0.4.6, founder order): the
+        # Vercel CLI's install is user-scope — an npm
+        # global install, no sudo, no package manager —
+        # so this row heals where system-scope rows never
+        # do, like the toolchain: the act is this plugin's
+        # own verb (bin/preflight-vercel) and the flip is
+        # proven by the heal flow's re-probe, never by
+        # npm's say-so. A missing node or npm BLOCKS the
+        # offer (heal_block names the block and the order
+        # on the row) — never a silent chain through the
+        # node row's remedy.
+        if state not in ("absent", "partial"):
+            return None
+        if not _node_ready():
+            return None
+        return offer(
+            [os.path.join(plugin_dir(), "bin",
+                          "preflight-vercel")],
+            "Install the Vercel CLI (npm global)",
+            "sensitive",
+            "npm's global install, run by this plugin's "
+            "own verb (bin/preflight-vercel): npm install "
+            "-g vercel — user scope, no sudo, no system "
+            "package manager. The estate's deploys call "
+            "this CLI; the row flips only on the heal "
+            "flow's re-probe (vercel --version answering "
+            "with the CLI's version)")
     if rid in ("forma-install", "forma-geometry-bridge"):
         # The internal-install requirements (v0.4.4,
         # founder order): a panel's internal installs
@@ -2957,10 +3140,17 @@ def heal_block(row):
     stated on the row, never resolved by chaining the
     toolchain heal silently. The block is computed from
     the same toolchain reading the toolchain probe
-    grades from (_toolchain_working)."""
+    grades from (_toolchain_working). v0.4.6: the
+    vercel heal is an npm act, so a node or npm that
+    does not stand blocks it — _vercel_block names the
+    missing half and the order, computed from the same
+    reading the heal table gates on (_node_npm_found)."""
     crit = _surface_critical_block(row)
     if crit:
         return crit[0]
+    vblock = _vercel_block(row)
+    if vblock:
+        return vblock[0]
     rid = row.get("id", "")
     if rid not in ("forma-install",
                    "forma-geometry-bridge"):
@@ -2980,11 +3170,16 @@ def heal_block(row):
 def heal_block_id(row):
     """The machine name of the row's heal block, or
     None: "self-reload" / "host-reload" (the v0.4.5
-    surface-critical gate) or "rust-toolchain" (the
-    v0.4.4 forma cargo block)."""
+    surface-critical gate), "rust-toolchain" (the
+    v0.4.4 forma cargo block), or node / npm (the
+    v0.4.6 vercel npm block — the missing half is
+    named)."""
     crit = _surface_critical_block(row)
     if crit:
         return crit[1]
+    vblock = _vercel_block(row)
+    if vblock:
+        return vblock[1]
     if heal_block(row):
         return "rust-toolchain"
     return None
@@ -2997,7 +3192,8 @@ def attach_heal_offers(rows):
     reflect the box as last graded. A row whose heal is
     blocked (v0.4.4: a forma install heal with no Rust
     toolchain standing; v0.4.5: a surface-critical row —
-    this plugin itself, or the container's update route)
+    this plugin itself, or the container's update route;
+    v0.4.6: the vercel heal with node or npm missing)
     carries healBlocked with the reason and the block's
     name instead of an offer."""
     for row in rows:

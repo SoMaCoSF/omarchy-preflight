@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+# Ghost Catalog: SOM-DOC-11044 | somacomarchy.preflight | SoMaCoSF
+"""somacomarchy.preflight vercel: the Vercel CLI heal's
+act — install the Vercel CLI with npm's global install,
+user scope only.
+
+  preflight-vercel
+
+This verb exists for exactly one caller: the heal the
+runner computes for the vercel row (v0.4.6). It is not a
+general installer. The act:
+
+- Runs `npm install -g vercel` (the npm binary resolved
+  on PATH; PREFLIGHT_VERCEL_NPM overrides the npm path —
+  the test suite points it at a stub — and
+  PREFLIGHT_VERCEL_PACKAGE overrides the package spec,
+  default "vercel"). npm's global install writes to the
+  operator's npm prefix: user scope, no sudo, no system
+  package manager — that scope is the whole reason this
+  row earns a heal where system-scope items never do.
+- Prints ONE JSON object: the exit, the output tails,
+  and the manual command, so a failure states both what
+  npm said and what to run by hand. The verb claims
+  nothing about the CLI's state: the heal flow's
+  re-probe (vercel --version answering with the CLI's
+  version) is the only flip evidence.
+
+Exit: 0 when npm exited 0; 1 when it ran and failed,
+could not start, or timed out.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+MANUAL = "npm install -g vercel"
+
+
+def main(argv):
+    out = {"tool": "omarchy-preflight",
+           "plugin": "somacomarchy.preflight",
+           "kind": "vercel-install",
+           "manual": MANUAL}
+    npm = os.environ.get("PREFLIGHT_VERCEL_NPM") \
+        or shutil.which("npm")
+    package = os.environ.get("PREFLIGHT_VERCEL_PACKAGE",
+                             "vercel")
+    if not npm:
+        out["exit"] = 1
+        out["error"] = "npm is not on PATH — the Vercel " \
+                       "CLI install is an npm act; install " \
+                       "node + npm first, or run it by " \
+                       "hand: %s" % MANUAL
+        out["stderrTail"] = "npm not found"
+        print(json.dumps(out, indent=1))
+        return 1
+    out["npm"] = npm
+    try:
+        p = subprocess.run([npm, "install", "-g", package],
+                           capture_output=True, text=True,
+                           timeout=1500)
+        out["exit"] = p.returncode
+        out["stdoutTail"] = (p.stdout or "")[-1500:]
+        out["stderrTail"] = (p.stderr or "")[-800:]
+        if p.returncode != 0:
+            out["error"] = "npm exited %d; its last lines " \
+                           "are in stderrTail — or run it " \
+                           "by hand: %s" % (p.returncode,
+                                             MANUAL)
+    except subprocess.TimeoutExpired:
+        out["exit"] = 1
+        out["error"] = "the npm install timed out; run " \
+                       "it by hand: %s" % MANUAL
+        out["stdoutTail"] = ""
+        out["stderrTail"] = "timed out"
+    except Exception as exc:
+        out["exit"] = 1
+        out["error"] = "the npm install could not start: " \
+                       "%s — run it by hand: %s" % (exc,
+                                                    MANUAL)
+        out["stdoutTail"] = ""
+        out["stderrTail"] = str(exc)
+    print(json.dumps(out, indent=1))
+    return 0 if out["exit"] == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

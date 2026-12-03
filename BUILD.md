@@ -1922,3 +1922,131 @@ cleared for this tree on 2026-12-03); the clone was
 removed untested. The fleet index row
 (somacomarchy-plugins) moves to 0.4.5 — WITNESS's
 act, not this build's.
+
+## v0.4.6 — the estate CLI kit is required kit (2026-12-03)
+
+Founder order, 2026-12-03 ~04:33 PT: "ffmpeg and all
+the clis aren't being installed — we haven't installed
+vercel, gh — the preflight check is completely
+lacking." The box lacks the estate's working CLIs and
+Preflight neither graded them as required kit nor
+healed them.
+
+**The audit (seed, before this build).** git: graded,
+required, `which` + `--version`, remedy the sudo-class
+terminal route (`xdg-terminal-exec -- sudo pacman -S
+git`). jq: the same shape, required. sqlite3 module:
+required (python-module probe), terminal remedy;
+sqlite3 CLI: optional by design (human inspection of
+mem.db only — the module is the store's dependency).
+node: optional, terminal remedy. flock: optional (the
+seat launcher degrades gracefully without it),
+terminal remedy. ffmpeg: graded but **optional**,
+terminal remedy. blender: optional by design (its
+absence is a graded state for the forma geometry
+path), terminal remedy. gh: **no presence check** —
+the seed carried only `gh-auth` (optional), grading
+the auth state of a binary nothing proved exists.
+vercel: **not checked at all**. On remedy routing
+under the v0.4.5 streamed machinery: every
+distro-package route above is sudo-class, so the
+terminal is the honest route and stays (the spawn and
+the returning re-grade stream to the Log tab); the
+set's one non-sudo remedy, the pinned Chrome's `npx`,
+already runs direct — no non-sudo act depends on
+`xdg-terminal-exec`.
+
+**What was added / promoted.**
+
+- `gh` (new seed item, tools, required): `which`
+  probe + `--version`; remedyAction the terminal
+  route to `sudo pacman -S github-cli` with the
+  standing terminal note; the remedy names what its
+  absence blocks — repo work and releases (the
+  private anime repo, API checks, release
+  verification). `gh-auth` keeps its optional auth
+  grading below it.
+- `vercel` (new seed item, tools, required): a
+  dedicated probe kind (`vercel`, in the runner's
+  closed vocabulary and the manifest note). It grades
+  from PATH + the `--version` answer and stamps
+  `present` / `partial` / `absent`: a vercel-named
+  binary that does not answer `--version` is not the
+  CLI (this VM's connector shim is the standing
+  example — it rejects `--version` outright) and
+  grades partial, never PASS. The install is
+  user-scope npm, so heal_plan gains the third named
+  exception on the toolchain's precedent: states
+  absent/partial carry a computed heal whose act is
+  the new `bin/preflight-vercel` (`npm install -g
+  vercel`, one JSON object, the manual command stated
+  on failure), flipping only on the heal flow's
+  re-probe. A node or npm that does not stand BLOCKS
+  the offer: `_vercel_block` names the missing half
+  (blockedBy node / npm) and the order on the row —
+  the forma cargo block's discipline, never a silent
+  chain; the heal verb refuses by name (rc 2) with the
+  block's words. The remedy names what its absence
+  blocks: deploys.
+- `ffmpeg`: gradeClass optional → required; remedy
+  rewritten to name what it blocks (renders and
+  motions — explainer MP4/GIF encoding, imbue-media's
+  FFmpeg binding). Its terminal remedy is unchanged.
+- The kit on the panel's face: gh and vercel join
+  Core CLI tools beside git/jq/node; ffmpeg stays in
+  Toolchains, promoted. Each kit row names its
+  dependents, so the sections read as one kit — every
+  estate CLI with its state, a missing one naming
+  what it blocks. No Panel.qml or TUI change was
+  needed: the healBlocked rendering (v0.4.4+) is
+  generic over blockedBy.
+
+**Seed discipline.** Items 51 → 53; the stripped-seed
+digest is re-pinned at the v0.4.6 bytes with the
+change recorded at the pin; REMEDY_IDS gains `gh`
+(vercel declares no remedyAction — its install is the
+computed heal). Parity: the two new rows are
+plugin-only (the skill checker carries neither), so
+they join the modulo as V046_LABELS / V046_IDS — the
+v0.1.1 mechanism. One runner-spelling note: the node
+item's label is the bare word "node", and the
+manifest-shape test keeps item labels out of the
+runner, so the heal table's node/npm reading spells
+the binary's name in two parts and keys its reading
+as a tuple — machinery vocabulary, not item text.
+
+**Fixtures.** TestToolchainKit (11 tests) over stub
+PATHs: the seed's kit shape (gh required + terminal
+verb + blocks named; vercel required, dedicated
+probe, no remedyAction, deploys named; ffmpeg
+required, blocks named); gh absent → MISSING /
+present → PASS with version; vercel absent →
+`absent`, answering → PASS with version stated,
+silent binary → `partial` with "not the Vercel CLI";
+the heal offered when node+npm stand (verb =
+bin/preflight-vercel), blocked naming node when node
+does not answer, blocked naming npm when node stands
+and npm does not; the heal flow through the real
+verbs with a stub npm (its `install -g` drops a
+vercel stub on PATH) flipping the row to PASS with
+the run's heals list + remedies.jsonl receipts; and
+the heal verb's rc-2 refusal naming the node block.
+The fake-box fixture gains gh/vercel stubs (82 items,
+PASS 68 · OPTIONAL 8 · MANUAL 6); run-fixture.sh
+mirrors both. One v0.4.5 fixture race fixed on the
+way through: the streamed-acts stub wrote its stdout
+and stderr lines in the same instant and the merge —
+arrival-ordered across streams by design — could
+interleave them either way under load; the stub now
+separates the pair, so the expected order is the
+written order deterministically (the mid-run liveness
+assertion is untouched).
+
+**The QML load gate rides this ship.** The fleet-gate
+crew's `tests/qml_load_gate.py` +
+`tests/test_preflight_qml_gate.py` stood untracked in
+this tree through v0.4.5 (the published suite was 113
+without the gate test; the in-tree suite 114 with
+it). They are committed as part of this ship, so the
+published suite now carries the gate: in-tree proof
+below counts them in.

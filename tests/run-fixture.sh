@@ -6,12 +6,13 @@
 # proving the PASS paths the build VM cannot prove (this VM is
 # not an Omarchy box). The fleet index staged is the pinned
 # fixture copy (tests/fleet-fixture.json, the 8-entry index of
-# the SOM-DOC-11036 runs), so the run expands to exactly 80
+# the SOM-DOC-11036 runs), so the run expands to exactly 82
 # items (47 through v0.1.0, plus the five v0.1.1 toolchain
 # entries, the five v0.3.0 tree items, the 22 v0.3.0
 # generated aspect rows the fleet generator derives for the
 # six installed plugins, and the one v0.4.4 forma geometry
-# bridge requirement row). Grades clean: PASS 66 · MISSING 0 ·
+# bridge requirement row, and the two v0.4.6 estate-kit
+# rows). Grades clean: PASS 68 · MISSING 0 ·
 # OPTIONAL 8 · UNKNOWN 0 · MANUAL 6, exit 0. Everything lives
 # in a mktemp dir and is removed on exit. The one deliberate
 # imperfection: the installed Tessera manifest reads 0.11.0
@@ -55,7 +56,9 @@ stub omasnap 'exit 0'
 stub tesserax 'echo "tesserax 0.4.20 (fixture build)"; exit 0'
 stub nvidia-smi 'echo "NVIDIA GeForce RTX 3070 Laptop GPU (fixture)"; exit 0'
 stub nvcc 'echo "nvcc fixture release 12.8"; exit 0'
-stub gh 'echo "Logged in to github.com (fixture)"; exit 0'
+stub gh 'if [ "$1" = "--version" ]; then echo "gh version 2.62.0 (fixture)"; else echo "Logged in to github.com (fixture)"; fi
+exit 0'
+stub vercel 'echo "Vercel CLI 39.0.0 (fixture)"; exit 0'
 stub xdg-user-dir "echo \"$H/Pictures\"; exit 0"
 stub node 'echo "v22.0.0 (fixture)"; exit 0'
 stub flock 'exit 0'

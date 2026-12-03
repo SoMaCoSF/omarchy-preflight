@@ -31,8 +31,16 @@ being forma's own install verbs (bin/forma-install,
 bin/forma-kernel-install). Both are cargo builds, so a
 missing Rust toolchain blocks the heal: the refusal
 below names the block and the order (the toolchain row
-heals first) — never a silent chain. The third boundary
-(v0.4.5, founder box evidence) is surface-critical: a
+heals first) — never a silent chain. The third extension
+(v0.4.6, founder order) is the Vercel CLI row of the
+estate CLI kit: its install is an npm global install
+(user scope, no sudo), so heal_plan computes its heal
+(bin/preflight-vercel) from the absent/partial states
+its own probe stamps; a node or npm that does not stand
+blocks the heal, and the refusal below names the missing
+half and the order — never a silent chain through the
+node row's remedy. The boundary added in
+v0.4.5 (founder box evidence) is surface-critical: a
 heal never acts on this plugin itself or on the
 container hosting the panel — those acts replace the
 tree and force a shell reload that closes the pressing

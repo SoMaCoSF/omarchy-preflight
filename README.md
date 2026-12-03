@@ -156,6 +156,46 @@ install and plain-enable routes, which cannot fire
 while it hosts the panel, stay offered, as do every
 other plugin's heals.
 
+## The estate CLI kit (v0.4.6)
+
+The operator toolchain grades as required kit. The
+audit behind this build: git and jq already graded
+required, the sqlite3 module required (its CLI stays
+optional — human inspection only), node and flock
+optional, blender optional by design, and every
+distro-package remedy already on the sudo-class
+terminal route the active log states (the one non-sudo
+remedy in the set, the pinned Chrome's `npx`, runs
+direct — no terminal anywhere a sudo prompt is not the
+reason for it). Three gaps closed:
+
+- **gh** had no presence check at all — the seed
+  carried only `gh auth`, grading the auth state of a
+  binary nothing proved exists. It gains a required
+  row (PATH + `--version`), its remedy the terminal
+  route (`sudo pacman -S github-cli`), naming what its
+  absence blocks: repo work and releases.
+- **ffmpeg** was optional. It is required now; its
+  remedy names what it blocks: renders and motions.
+- **vercel** was not checked. Its row is required and
+  its probe (a dedicated kind) demands a `--version`
+  answer: a same-named binary that does not answer —
+  a shim, another tool's binary — grades partial,
+  never PASS. The install is user-scope npm, so the
+  row carries the third computed-heal exception on the
+  toolchain's precedent: `bin/preflight-vercel` runs
+  `npm install -g vercel`, receipted like every heal,
+  flipping only on the re-probe. When node or npm does
+  not stand, the heal is blocked and the row names the
+  missing half (`healBlocked` node / npm) with the
+  order stated — never a silent chain through the node
+  row's remedy. Its absence names what it blocks:
+  deploys.
+
+On the panel's face the kit reads as one set — Core
+CLI tools and the toolchain rows, each CLI with its
+state, and a missing one naming what it blocks.
+
 ## The checklist is data
 
 `checks.json` in this tree is the **seed manifest**: every check
@@ -234,6 +274,7 @@ omarchy plugin add https://github.com/SoMaCoSF/omarchy-preflight --enable
 | `bin/preflight-probe` | One JSON status object for the panel |
 | `bin/preflight-run [--json] [--all] [--items a,b]` | Run the selected checks; exit 1 when a run item is MISSING. On an interactive TTY (no `--json`) it opens the TUI instead: navigable graded rows, `h` heals the selected row through `bin/preflight-heal`, `r` re-checks in place, `u` shows the update/channel section, `q` quits. Piped output is byte-for-byte unchanged; `PREFLIGHT_NO_TUI=1` forces text |
 | `bin/preflight-rustup` | The toolchain heal's act: the official rustup installer, non-interactive, user scope only; one JSON object with the exit and the manual command |
+| `bin/preflight-vercel` | The vercel heal's act (v0.4.6): `npm install -g vercel`, user scope only; one JSON object with the exit and the manual command |
 | `bin/preflight-remedy <check-id> [--force]` | Run the one remedy action a check declares; one JSON object with before -> after |
 | `bin/preflight-heal <row-id>` / `--all-platform` | Run one computed platform heal (or one attempt per healable row); act -> re-probe -> the row re-grades in place in `last-run.json`, receipted |
 | `bin/preflight-state get|set` | The panel's settings (tab, shape, selection) |

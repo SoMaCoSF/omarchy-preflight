@@ -224,6 +224,16 @@ V044_LABELS = {"Forma engine install",
                "Forma geometry bridge (kernel lane)"}
 V044_IDS = {"forma-install", "forma-geometry-bridge"}
 
+# The v0.4.6 estate CLI kit rows, same mechanism: the gh
+# presence row and the vercel row are plugin-only (the
+# skill checker carries only the gh-auth state row and
+# no vercel row at all), so parity is asserted modulo
+# both — the v0.1.1 treatment. ffmpeg's promotion to
+# required needs no set change: its label already sits
+# in NEW_LABELS.
+V046_LABELS = {"gh (GitHub CLI)", "vercel (Vercel CLI)"}
+V046_IDS = {"gh", "vercel"}
+
 
 def plugin_only(item):
     """A run row the skill checker does not emit: a named
@@ -232,6 +242,7 @@ def plugin_only(item):
     return item["label"] in NEW_LABELS \
         or item["label"] in V030_LABELS \
         or item["label"] in V044_LABELS \
+        or item["label"] in V046_LABELS \
         or bool(GENERATED_ID.match(item["id"]))
 
 
@@ -388,7 +399,11 @@ def build_fixture(root):
     stub("nvidia-smi",
          'echo "NVIDIA GeForce RTX 3070 Laptop GPU (fixture)"; exit 0')
     stub("nvcc", 'echo "nvcc fixture release 12.8"; exit 0')
-    stub("gh", 'echo "Logged in to github.com (fixture)"; exit 0')
+    stub("gh", 'if [ "$1" = "--version" ]; then '
+         'echo "gh version 2.62.0 (fixture)"; else '
+         'echo "Logged in to github.com (fixture)"; fi\nexit 0')
+    stub("vercel",
+         'echo "Vercel CLI 39.0.0 (fixture)"; exit 0')
     stub("xdg-user-dir", 'echo "%s"; exit 0'
          % os.path.join(home, "Pictures"))
     stub("node", 'echo "v22.0.0 (fixture)"; exit 0')
@@ -807,7 +822,7 @@ class TestManifestShape(unittest.TestCase):
         data = json.load(open(os.path.join(TREE, "checks.json")))
         self.assertEqual(lib.validate_manifest(data), [])
         self.assertEqual(len(data["sections"]), 10)
-        self.assertEqual(len(data["items"]), 51)
+        self.assertEqual(len(data["items"]), 53)
 
     def test_no_item_hardcoded_in_runner(self):
         # The runner holds probe logic only: no seed item label
@@ -836,7 +851,7 @@ REMEDY_IDS = {
     "tessera-serve", "fleet-index", "ryd-engine",
     "forma-mcp", "state-root",
     "captures-folder", "ryd-dashboard", "forma-server",
-    "cli-binaries",
+    "cli-binaries", "gh",
 }
 # sha256 of the seed in the seed's own canonical form
 # (sorted keys, compact separators, ensure_ascii off) with
@@ -868,7 +883,14 @@ REMEDY_IDS = {
 # adds the forma-geometry-bridge item, and extends the
 # manifest note's probe vocabulary — the baseline is
 # re-pinned here at the v0.4.4 bytes.
-SEED_V011_DIGEST = "a557ee9128be5f02134dc964171e43e92d4d23ceadb9cc8bd4aacd4bda0c5f24"
+# v0.4.6 adds the gh presence item (with its terminal
+# remedyAction — so it also joins REMEDY_IDS) and the
+# vercel item (dedicated probe kind, no remedyAction —
+# its install is the computed npm heal), promotes
+# ffmpeg to required with its remedy rewritten, and
+# extends the manifest note's probe vocabulary — the
+# baseline is re-pinned here at the v0.4.6 bytes.
+SEED_V011_DIGEST = "68849879d393e8ed7930d5d09904877f6e1c6f0a96c0e530a8c0f8fbaf1f60bc"
 
 
 class TestRemedyShape(unittest.TestCase):
@@ -926,9 +948,9 @@ class TestFixtureRun(FixtureCase):
     def test_fixture_grades_clean_80(self):
         rc, data = self.plugin_run()
         self.assertEqual(rc, 0)
-        self.assertEqual(len(data["items"]), 80)
+        self.assertEqual(len(data["items"]), 82)
         self.assertEqual(data["counts"], {
-            "PASS": 66, "OPTIONAL": 8, "MANUAL": 6})
+            "PASS": 68, "OPTIONAL": 8, "MANUAL": 6})
         self.assertEqual(data["manifestSource"], "seed")
         grades = {i["id"]: i["grade"] for i in data["items"]}
         # v0.4.4: both forma requirement rows grade from
@@ -939,6 +961,13 @@ class TestFixtureRun(FixtureCase):
         for nid in NEW_IDS:
             self.assertEqual(grades[nid], "PASS",
                              "new entry %s must PASS its stub"
+                             % nid)
+        # v0.4.6: the estate CLI kit rows PASS their
+        # fixture stubs too (gh answers --version, the
+        # vercel stub answers as the CLI).
+        for nid in V046_IDS:
+            self.assertEqual(grades[nid], "PASS",
+                             "kit entry %s must PASS its stub"
                              % nid)
         for nid in V030_SEED_IDS:
             self.assertEqual(grades[nid], "PASS",
@@ -996,9 +1025,11 @@ class TestFixtureRun(FixtureCase):
         seed_extra = {i["label"] for i in extra
                       if i["id"] in NEW_IDS
                       or i["id"] in V030_SEED_IDS
-                      or i["id"] in V044_IDS}
+                      or i["id"] in V044_IDS
+                      or i["id"] in V046_IDS}
         self.assertEqual(seed_extra,
-                         NEW_LABELS | V030_LABELS | V044_LABELS)
+                         NEW_LABELS | V030_LABELS | V044_LABELS
+                         | V046_LABELS)
         gen_extra = {i["id"] for i in extra
                      if GENERATED_ID.match(i["id"])}
         self.assertEqual(len(extra),
@@ -1010,10 +1041,11 @@ class TestFixtureRun(FixtureCase):
         # divergent probes — parity is modulo the row;
         # v0.4.4: the same for the forma engine row, whose
         # plugin probe reads bin/forma-probe where the
-        # skill reads the receipt file).
+        # skill reads the receipt file; v0.4.6: the gh
+        # presence and vercel rows are the plugin's alone).
         theirs = [t for t in theirs
                   if t[1] not in NEW_LABELS | V030_LABELS
-                  | V044_LABELS]
+                  | V044_LABELS | V046_LABELS]
         self.assertEqual(kept, theirs)
         self.assertEqual(len(mine) - len(theirs), len(extra))
 
@@ -1543,15 +1575,15 @@ class TestManifestEditing(FixtureCase):
         # The override is in force and the runner obeys it.
         rc, data = self.plugin_run()
         self.assertEqual(data["manifestSource"], "override")
-        self.assertEqual(data["manifestItems"], 52)
-        self.assertEqual(len(data["items"]), 81)
+        self.assertEqual(data["manifestItems"], 54)
+        self.assertEqual(len(data["items"]), 83)
         grades = {i["id"]: i["grade"] for i in data["items"]}
         self.assertEqual(grades["frobnicator-cli"], "PASS")
         # Remove restores the count; reset restores the seed.
         rc, out = self.manifest("remove", "--id", "frobnicator-cli")
         self.assertEqual(rc, 0)
         rc, data = self.plugin_run()
-        self.assertEqual(data["manifestItems"], 51)
+        self.assertEqual(data["manifestItems"], 53)
         rc, out = self.manifest("reset")
         self.assertEqual(rc, 0)
         rc, data = self.plugin_run()
@@ -1596,10 +1628,12 @@ class TestVmParity(unittest.TestCase):
             # the forma requirement rows join the modulo —
             # the plugin grades them from bin/forma-probe,
             # the skill from the receipt file, and the
-            # geometry row is the plugin's alone).
+            # geometry row is the plugin's alone; v0.4.6:
+            # the gh presence and vercel rows join the
+            # modulo — the skill carries neither).
             theirs = [t for t in theirs
                       if t[1] not in NEW_LABELS | V030_LABELS
-                      | V044_LABELS]
+                      | V044_LABELS | V046_LABELS]
             self.assertEqual(len(mine) - len(theirs),
                              len(extra))
             self.assertEqual(
@@ -2630,6 +2664,286 @@ class TestRustToolchain(unittest.TestCase):
                       json.dumps(saved["items"][0]))
 
 
+class TestToolchainKit(unittest.TestCase):
+    """v0.4.6 — the estate CLI kit as required kit. gh
+    gains the presence check it never had (the seed
+    carried only gh-auth, the auth state of a binary
+    nothing proved exists): a required row on stub PATHs,
+    its remedy the sudo-class terminal route like git's.
+    ffmpeg is promoted to required in the seed. vercel
+    is checked for the first time: its probe demands a
+    --version answer (a same-named binary that does not
+    answer grades partial, never PASS), and its heal —
+    the user-scope npm install, through the real heal
+    verb with a stub npm — flips only on the re-probe,
+    receipts like every heal, and is blocked by name
+    (node / npm) when its precondition does not stand."""
+
+    VERCEL_ITEM = {"id": "vercel", "section": "tools",
+                   "label": "vercel (Vercel CLI)",
+                   "gradeClass": "required",
+                   "probe": {"kind": "vercel"},
+                   "absentDetail": "not on PATH",
+                   "remedy": "install vercel",
+                   "source": "fixture"}
+    GH_ITEM = {"id": "gh", "section": "tools",
+               "label": "gh (GitHub CLI)",
+               "gradeClass": "required",
+               "probe": {"kind": "which", "target": "gh",
+                         "versionArg": "--version"},
+               "absentDetail": "not on PATH",
+               "remedy": "install gh",
+               "source": "fixture"}
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="preflight-kit-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = os.path.join(self.tmp, "home")
+        self.bindir = os.path.join(self.tmp, "bin")
+        self.state = os.path.join(self.tmp, "pfstate")
+        self.plugins = os.path.join(self.tmp, "plugins")
+        for d in (self.home, self.bindir, self.state,
+                  self.plugins):
+            os.makedirs(d, exist_ok=True)
+        self.env = base_env({
+            "HOME": self.home,
+            "PATH": self.bindir + ":/usr/bin:/bin",
+            "PREFLIGHT_STATE_DIR": self.state,
+            "PREFLIGHT_PLUGINS_DIR": self.plugins,
+        })
+
+    # -- fixture helpers ------------------------------------
+
+    def stub_bin(self, name, body):
+        path = os.path.join(self.bindir, name)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n%s\n" % body)
+        os.chmod(path, 0o755)
+        return path
+
+    def stub_node_npm(self, npm_installs=True):
+        self.stub_bin("node", 'echo "v22.0.0 (fixture)"')
+        if npm_installs:
+            # The npm stub: answers --version, and its
+            # `install -g vercel` drops a vercel stub
+            # beside itself, the way the real install
+            # lands the CLI on PATH.
+            self.stub_bin("npm",
+                'if [ "$1 $2" = "install -g" ]; then\n'
+                'd=$(dirname "$0")\n'
+                'printf \'#!/bin/sh\\necho "Vercel CLI '
+                '39.0.0 (fixture)"\\nexit 0\\n\' '
+                '> "$d/vercel"\n'
+                'chmod +x "$d/vercel"\n'
+                'echo "added 1 package (fixture)"\n'
+                'exit 0\nfi\n'
+                'echo "10.9.4 (fixture)"')
+        else:
+            self.stub_bin("npm", 'echo "10.9.4 (fixture)"')
+
+    def with_path(self, fn):
+        old = dict(os.environ)
+        os.environ.update({"HOME": self.home,
+                           "PATH": self.env["PATH"]})
+        try:
+            return fn()
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def probe(self, item, probe_fn):
+        return self.with_path(lambda: probe_fn(item,
+                                               lib.Ctx())[0])
+
+    def run_items(self, *ids):
+        rc, out, _err = run(
+            [os.path.join(BIN, "preflight-run"), "--json",
+             "--items", *ids], self.env)
+        return json.loads(out)
+
+    def heal(self, row_id):
+        rc, out, _err = run(
+            [os.path.join(BIN, "preflight-heal"), row_id],
+            self.env)
+        return rc, json.loads(out)
+
+    # -- the seed's shape -----------------------------------
+
+    def test_seed_kit_rows(self):
+        data = json.load(open(os.path.join(TREE,
+                                           "checks.json")))
+        by_id = {it["id"]: it for it in data["items"]}
+        # gh: present as a required presence check (the
+        # seed's gh-auth grades auth state only), remedy
+        # the sudo-class terminal route, github-cli.
+        gh = by_id["gh"]
+        self.assertEqual(gh["gradeClass"], "required")
+        self.assertEqual(gh["probe"]["target"], "gh")
+        self.assertEqual(gh["remedyAction"]["verb"],
+                         ["xdg-terminal-exec", "--", "sudo",
+                          "pacman", "-S", "github-cli"])
+        self.assertIn("repo work and releases",
+                      gh["remedy"])
+        # vercel: required, dedicated probe, NO declared
+        # remedyAction — its install is the computed heal.
+        vercel = by_id["vercel"]
+        self.assertEqual(vercel["gradeClass"], "required")
+        self.assertEqual(vercel["probe"], {"kind": "vercel"})
+        self.assertNotIn("remedyAction", vercel)
+        self.assertIn("deploys", vercel["remedy"])
+        # ffmpeg: promoted.
+        self.assertEqual(by_id["ffmpeg"]["gradeClass"],
+                         "required")
+        self.assertIn("renders and motions",
+                      by_id["ffmpeg"]["remedy"])
+
+    # -- gh on stub PATHs -----------------------------------
+
+    def test_gh_absent_grades_missing_required(self):
+        # A bare PATH (this VM's /usr/bin carries a real
+        # gh): nothing named gh resolves.
+        old = dict(os.environ)
+        os.environ.update({
+            "HOME": self.home,
+            "PATH": self.bindir + ":/nonexistent"})
+        try:
+            row = lib.probe_which(self.GH_ITEM,
+                                  lib.Ctx())[0]
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        self.assertEqual(row["grade"], "MISSING")
+
+    def test_gh_present_passes_with_version(self):
+        self.stub_bin("gh", 'echo "gh version 2.62.0 '
+                            '(fixture)"')
+        row = self.probe(self.GH_ITEM, lib.probe_which)
+        self.assertEqual(row["grade"], "PASS")
+        self.assertIn("gh version 2.62.0", row["detail"])
+
+    # -- the vercel probe -----------------------------------
+
+    def test_vercel_absent_stamps_absent(self):
+        row = self.probe(self.VERCEL_ITEM, lib.probe_vercel)
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "absent")
+
+    def test_vercel_answering_passes_with_version(self):
+        self.stub_bin("vercel", 'echo "Vercel CLI 39.0.0 '
+                                '(fixture)"')
+        row = self.probe(self.VERCEL_ITEM, lib.probe_vercel)
+        self.assertEqual(row["grade"], "PASS")
+        self.assertEqual(row["state"], "present")
+        self.assertIn("Vercel CLI 39.0.0", row["detail"])
+        self.assertIsNone(self.with_path(
+            lambda: lib.heal_plan(row)))
+
+    def test_vercel_silent_binary_is_partial_not_pass(self):
+        # A vercel-named binary that does not answer
+        # --version is not the CLI (this VM's connector
+        # shim is the standing example).
+        self.stub_bin("vercel", "exit 2")
+        row = self.probe(self.VERCEL_ITEM, lib.probe_vercel)
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "partial")
+        self.assertIn("not the Vercel CLI", row["detail"])
+
+    # -- the heal table: offers and blocks ------------------
+
+    def absent_row(self):
+        return self.probe(self.VERCEL_ITEM,
+                          lib.probe_vercel)
+
+    def test_heal_offered_when_node_and_npm_stand(self):
+        self.stub_node_npm()
+        row = self.absent_row()
+        plan = self.with_path(lambda: lib.heal_plan(row))
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan["verb"],
+                         [os.path.join(BIN,
+                                       "preflight-vercel")])
+        self.assertEqual(plan["risk"], "sensitive")
+        self.assertIsNone(self.with_path(
+            lambda: lib.heal_block(row)))
+
+    def test_heal_blocked_by_missing_node(self):
+        # A node stub that never answers --version: the
+        # binary's presence is not a standing node (and
+        # it shadows any real node later on PATH).
+        self.stub_bin("node", "exit 1")
+        row = self.absent_row()
+        self.assertIsNone(self.with_path(
+            lambda: lib.heal_plan(row)))
+        blocked = self.with_path(lambda: lib.heal_block(row))
+        self.assertIn("node is not standing", blocked)
+        self.assertIn("never chained", blocked)
+        self.assertEqual(self.with_path(
+            lambda: lib.heal_block_id(row)), "node")
+
+    def test_heal_blocked_by_missing_npm(self):
+        # node stands (this class's PATH carries the stub
+        # bindir first, then /usr/bin — so shadow npm by
+        # pointing the reading at a node-only PATH).
+        self.stub_bin("node", 'echo "v22.0.0 (fixture)"')
+        old = dict(os.environ)
+        os.environ.update({
+            "HOME": self.home,
+            "PATH": self.bindir + ":/nonexistent"})
+        try:
+            row = lib.probe_vercel(self.VERCEL_ITEM,
+                                   lib.Ctx())[0]
+            self.assertIsNone(lib.heal_plan(row))
+            blocked = lib.heal_block(row)
+            self.assertIn("npm does not", blocked)
+            self.assertEqual(lib.heal_block_id(row), "npm")
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    # -- the heal flow through the real verbs ---------------
+
+    def test_heal_flow_flips_on_reprobe_and_receipts(self):
+        self.stub_node_npm()
+        data = self.run_items("vercel")
+        self.assertEqual(data["items"][0]["grade"],
+                         "MISSING")
+        self.assertEqual(
+            data["items"][0]["healAction"]["verb"],
+            [os.path.join(BIN, "preflight-vercel")])
+        rc, out = self.heal("vercel")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out["healed"])
+        self.assertEqual(out["after"], "PASS")
+        self.assertIn("added 1 package",
+                      out["actionOutputTail"])
+        saved = json.load(open(os.path.join(
+            self.state, "last-run.json")))
+        self.assertEqual(saved["items"][0]["grade"],
+                         "PASS")
+        self.assertEqual(len(saved["heals"]), 1)
+        self.assertEqual(saved["heals"][0]["id"], "vercel")
+        log = open(os.path.join(self.state,
+                                "remedies.jsonl")).read()
+        self.assertIn('"vercel"', log)
+
+    def test_heal_verb_refuses_when_blocked_by_node(self):
+        # A node stub that never answers shadows any real
+        # node on PATH: the run stamps the block on the
+        # row, and the heal verb refuses by name (rc 2)
+        # with the block's words, before any act.
+        self.stub_bin("node", "exit 1")
+        data = self.run_items("vercel")
+        self.assertEqual(data["items"][0]["grade"],
+                         "MISSING")
+        self.assertEqual(
+            data["items"][0]["healBlocked"]["blockedBy"],
+            "node")
+        rc, out = self.heal("vercel")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("node is not standing",
+                      out["error"])
+
+
 class TestFormaRequirements(unittest.TestCase):
     """v0.4.4 — a panel's internal installs as machine
     requirements. The rows grade from forma's OWN probe
@@ -3535,6 +3849,12 @@ class TestStreamedActs(unittest.TestCase):
             "print('line-one', flush=True)",
             "time.sleep(1.6)",
             "print('line-two', flush=True)",
+            # The stream merge is arrival-ordered across
+            # streams by design; two writes in the same
+            # instant race, so the fixture separates this
+            # last pair — the expected order below is the
+            # written order, deterministically.
+            "time.sleep(0.3)",
             "print('err-one', file=sys.stderr, flush=True)",
             "open(%r, 'w').write('#!/bin/sh\\nexit 0\\n')"
             % flipbin,
@@ -3931,7 +4251,7 @@ class TestStreamedActs(unittest.TestCase):
         terminal_ids = {
             "git", "sqlite3-module", "jq", "sqlite3-cli",
             "node", "flock", "ffmpeg", "blender",
-            "capture-route"}
+            "capture-route", "gh"}
         for it in data["items"]:
             action = it.get("remedyAction")
             if not action:
