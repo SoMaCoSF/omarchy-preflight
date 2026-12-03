@@ -1666,3 +1666,10 @@ receipt file), and the geometry row is the plugin's
 alone — the rust row's v0.4.3 modulo treatment. The
 TUI gains the blocked-row render + `h` tests. Suite:
 98/98 in tree (89 preflight + 9 channel; was 84).
+
+**Ship:** v0.4.4 pushed to SoMaCoSF/omarchy-preflight
+(`b34b451` at refs/heads/main, verified by ls-remote).
+Fresh-clone proof on the pushed head: 98/98 green
+(89 preflight + 9 channel). The fleet index row
+(somacomarchy-plugins) moves to 0.4.4 in the same
+act — WITNESS's act, not this build's.
