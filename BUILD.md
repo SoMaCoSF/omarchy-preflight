@@ -1267,8 +1267,15 @@ accept-and-close answerer grades MISSING; an HTTP 500
 answer grades MISSING; a silent port grades MISSING.
 Tree suite: 60/60 green. Fresh-clone proof, run after
 the ship commit: six consecutive full-suite runs on
-clones of the pushed head, all green (the tally is
-recorded with the ship receipt below).
+fresh clones of the pushed head (33798c7), **6/6
+green, 60/60 each** — against a v0.4.0 baseline that
+failed roughly one run in two on this same test.
+
+**Ship:** commit 33798c7 pushed to
+SoMaCoSF/omarchy-preflight and verified by ls-remote
+(`33798c799504…` at refs/heads/main). The fleet index
+row (somacomarchy-plugins) moves to 0.4.1 in the same
+act — WITNESS's act, not this build's.
 
 ### Honest remainders
 
