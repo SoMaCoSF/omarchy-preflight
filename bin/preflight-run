@@ -17,6 +17,14 @@ Usage:
   --all        run every item in the manifest
   --items      run exactly these item ids
 
+Interactive terminal (v0.4.3): with no --json, when stdin
+and stdout are both TTYs, the run opens the interactive
+TUI (bin/preflighttui.py) instead of printing — navigable
+rows, the heal press, re-check in place, the update /
+channel section. Piped or scripted output is byte-for-byte
+the contract it always was; PREFLIGHT_NO_TUI=1 forces the
+text path in a terminal too.
+
 Exit: 0 when no run item graded MISSING, 1 otherwise, 2 on a
 manifest error (printed as JSON, never a traceback).
 """
@@ -29,6 +37,24 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import preflightlib as lib  # noqa: E402
 
 
+def _interactive(selected):
+    """True when this invocation should open the TUI: no
+    --json, both streams TTYs, TERM present, the operator
+    has not forced the text path, and termios imports. Any
+    doubt resolves to the stdout contract."""
+    if os.environ.get("PREFLIGHT_NO_TUI") == "1":
+        return False
+    if not os.environ.get("TERM"):
+        return False
+    try:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            return False
+        import termios  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
 def main(argv):
     as_json = "--json" in argv
     selected = ...
@@ -37,6 +63,12 @@ def main(argv):
     for i, arg in enumerate(argv):
         if arg == "--items" and i + 1 < len(argv):
             selected = [s for s in argv[i + 1].split(",") if s]
+    if not as_json and _interactive(selected):
+        try:
+            import preflighttui
+            return preflighttui.main(selected)
+        except Exception:
+            pass  # the text contract below is the fallback
     try:
         if selected is ...:
             run, code = lib.run_checks()

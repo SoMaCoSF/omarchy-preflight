@@ -86,10 +86,29 @@ Coverage:
     not-enabled plugin enables through omarchy plugin
     enable and flips; a conflicted enablement grade
     produces NO heal offer and the heal verb refuses by
-    name; heal-all touches platform rows only, one attempt
-    each, and a system row (rust-toolchain, the pinned
-    Chrome) never gains a healAction — heal_plan returns
-    None for every non-platform row shape by construction.
+    name; heal-all attempts each offered row once, and
+    a system row (the pinned Chrome) never gains
+    a healAction — heal_plan returns None for every
+    non-platform row shape by construction.
+  - toolchain heal (v0.4.3): the ONE exception to the
+    platform-only boundary, by founder order — rustup is
+    user-scope (~/.cargo + ~/.rustup, no sudo), so the
+    rust-toolchain row carries a computed heal
+    (bin/preflight-rustup) keyed on the absent/partial
+    state its own probe stamps; the probe states both
+    versions on a pass (PATH, then the rustup home), a
+    partial install grades absent with the reason, and
+    the heal flips only on the re-probe's evidence. The
+    item is fleet-wide machine readiness: its remedy and
+    source name the dependents (forma engine build,
+    geometry lane bridge, browser-host lane, CLI/engine
+    builds). Parity with the skill checker is asserted
+    modulo this row (the skill's probe is PATH-only).
+  - terminal TUI (v0.4.3): preflight-run on an
+    interactive TTY opens the TUI (navigable graded rows,
+    the heal press routing to the same heal verb, re-check
+    in place, the update/channel section); non-TTY output
+    is byte-for-byte the pre-change contract.
   - fleet-derived coverage (v0.3.0): the fleet rows are
     GENERATED from the index on the box — per installed
     plugin, aspect rows for registration (installed vs
@@ -125,6 +144,7 @@ TREE = os.path.dirname(HERE)
 BIN = os.path.join(TREE, "bin")
 sys.path.insert(0, BIN)
 import preflightlib as lib  # noqa: E402
+import preflighttui  # noqa: E402
 
 SKILL_CHECKER = os.path.expanduser(
     "~/workspace/custom-skills/omarchy-preflight/scripts/"
@@ -134,10 +154,19 @@ FLEET_FIXTURE = os.path.join(HERE, "fleet-fixture.json")
 # The v0.1.1 toolchain entries (founder order 2026-12-02
 # 21:35 PT): in the plugin seed, deliberately NOT in the skill
 # checker, so parity is asserted modulo exactly these labels.
+# v0.4.3 adds the Rust toolchain to the same modulo: the
+# item IS in the skill checker, but the plugin's probe
+# deliberately diverges — it also reads the rustup home,
+# states both versions, and carries the user-scope heal —
+# so its (section, label, grade) can legitimately differ
+# from the skill's PATH-only reading (on this VM the skill
+# grades it MISSING while a working toolchain sits in
+# ~/.cargo/bin).
 NEW_LABELS = {"node", "flock", "ffmpeg", "Blender",
-              "Chrome for Testing (pinned 157.0.8103.78)"}
+              "Chrome for Testing (pinned 157.0.8103.78)",
+              "cargo + rustc"}
 NEW_IDS = {"node", "flock", "ffmpeg", "blender",
-           "chrome-for-testing"}
+           "chrome-for-testing", "rust-toolchain"}
 
 # The v0.3.0 plugin-only coverage, same mechanism: five seed
 # items the skill checker does not carry, plus the fleet
@@ -310,7 +339,7 @@ def build_fixture(root):
          'if [ "$1 $2" = "shell listShellConfig" ]; then '
          'cat "$HOME/.config/omarchy/shell.json"; fi\nexit 0')
     stub("hyprctl", 'echo "hyprctl v0.45.0 (fixture)"; exit 0')
-    stub("cargo", "exit 0")
+    stub("cargo", 'echo "cargo 1.88.0 (fixture)"; exit 0')
     stub("rustc", 'echo "rustc 1.88.0 (fixture)"; exit 0')
     stub("bun", 'echo "1.2.0"; exit 0')
     stub("grim", "exit 0")
@@ -759,8 +788,14 @@ REMEDY_IDS = {
 # cli-install and its prefix rule) — no item added, no
 # remedyAction touched — and the baseline is re-pinned
 # here at the v0.4.0 bytes.
-SEED_V011_DIGEST = "819ba1488cedfbcdfbc08aed86999cc4a67b7042" \
-                   "f5450734042931885047c211"
+# v0.4.3 changes the rust-toolchain item only: its probe
+# kind becomes the dedicated rust-toolchain probe, and its
+# remedy/source name the fleet-wide dependents and the
+# user-scope rustup heal; the manifest note's probe
+# vocabulary gains the kind. No item added, no
+# remedyAction touched — the baseline is re-pinned here
+# at the v0.4.3 bytes.
+SEED_V011_DIGEST = "107627fb2d3ae0588715adb5f2c6090df79f08a26da2e32b066f64c5bad6ffe1"
 
 
 class TestRemedyShape(unittest.TestCase):
@@ -890,6 +925,11 @@ class TestFixtureRun(FixtureCase):
                          len(seed_extra) + len(gen_extra))
         kept = [(i["sectionTitle"], i["label"], i["grade"])
                 for i in plugin["items"] if not plugin_only(i)]
+        # The skill's copy of a plugin-only row drops too
+        # (v0.4.3: the rust row lives in both checkers with
+        # divergent probes — parity is modulo the row).
+        theirs = [t for t in theirs
+                  if t[1] not in NEW_LABELS | V030_LABELS]
         self.assertEqual(kept, theirs)
         self.assertEqual(len(mine) - len(theirs), len(extra))
 
@@ -1464,6 +1504,13 @@ class TestVmParity(unittest.TestCase):
                       for i in skill["items"]]
             extra = [i for i in plugin["items"]
                      if plugin_only(i)]
+            # The skill's copy of a plugin-only row drops
+            # too (v0.4.3: the rust row lives in both
+            # checkers with divergent probes — the skill is
+            # PATH-only, the plugin also reads the rustup
+            # home — so parity is modulo the row).
+            theirs = [t for t in theirs
+                      if t[1] not in NEW_LABELS | V030_LABELS]
             self.assertEqual(len(mine) - len(theirs),
                              len(extra))
             self.assertEqual(
@@ -2125,6 +2172,24 @@ class TestHeal(unittest.TestCase):
 
     def test_heal_all_platform_only_one_attempt_each(self):
         self.container_box()
+        # The v0.4.3 exception rides along: this box has no
+        # Rust toolchain, so the rust-toolchain row carries
+        # its computed heal too — with the installer stubbed
+        # to land a fake toolchain in the rustup home.
+        self.env["PREFLIGHT_RUSTUP_INSTALLER"] = \
+            self.write_stub(
+                "rustup-stub.sh",
+                'mkdir -p "$HOME/.cargo/bin"\n'
+                'cat > "$HOME/.cargo/bin/cargo" <<\'EOS\'\n'
+                '#!/bin/sh\n'
+                'echo "cargo 1.88.0 (fixture)"\n'
+                'EOS\n'
+                'cat > "$HOME/.cargo/bin/rustc" <<\'EOS\'\n'
+                '#!/bin/sh\n'
+                'echo "rustc 1.88.0 (fixture)"\n'
+                'EOS\n'
+                'chmod +x "$HOME/.cargo/bin/cargo" '
+                '"$HOME/.cargo/bin/rustc"')
         # The CLI tree with a faithful-enough installer: it
         # places the command + TUI and writes the block.
         cli = self.install_plugin(
@@ -2160,26 +2225,34 @@ class TestHeal(unittest.TestCase):
         data = self.run_preflight()
         by_id = {r["id"]: r for r in data["items"]}
         # The boundary witnesses: system rows carry no heal
-        # offer even when they miss or carry a remedyAction.
-        self.assertNotIn("healAction", by_id["rust-toolchain"])
+        # offer even when they miss or carry a remedyAction —
+        # chrome-for-testing is the standing witness. The
+        # rust-toolchain row is the v0.4.3 exception: absent
+        # on this box, it carries the rustup heal.
         self.assertNotIn("healAction",
                          by_id["chrome-for-testing"])
+        self.assertEqual(
+            by_id["rust-toolchain"]["state"], "absent")
+        self.assertEqual(
+            by_id["rust-toolchain"]["healAction"]["verb"],
+            [os.path.join(BIN, "preflight-rustup")])
         offered = {rid for rid, r in by_id.items()
                    if r.get("healAction")}
         self.assertEqual(offered, {
             "fleet-plugins:%s" % self.PID_C,
-            "aliases-block:.bashrc", "cli-binaries"})
+            "aliases-block:.bashrc", "cli-binaries",
+            "rust-toolchain"})
         rc, out = self.heal("--all-platform")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(out["attempted"], 3)
-        # Two rows act and heal. The third (cli-binaries)
+        self.assertEqual(out["attempted"], 4)
+        # Three rows act and heal. The fourth (cli-binaries)
         # is fixed as a side effect of the aliases heal —
         # both rows share the one installer — so its own
         # attempt meets a fresh PASS and records
         # skipped-satisfied: one attempt, never re-acted on.
         self.assertEqual(set(out["healed"]), {
             "fleet-plugins:%s" % self.PID_C,
-            "aliases-block:.bashrc"})
+            "aliases-block:.bashrc", "rust-toolchain"})
         skipped = {r["id"] for r in out["results"]
                    if r.get("skipped")}
         self.assertEqual(skipped, {"cli-binaries"})
@@ -2187,7 +2260,7 @@ class TestHeal(unittest.TestCase):
                           if r["id"] == "cli-binaries")
         self.assertEqual(cli_result["before"], "PASS")
         saved = self.last_run()
-        self.assertEqual(len(saved["heals"]), 2)
+        self.assertEqual(len(saved["heals"]), 3)
         healed_rows = {r["id"]: r for r in saved["items"]}
         self.assertIn("0.2.0", healed_rows[
             "fleet-plugins:%s" % self.PID_C]["detail"])
@@ -2212,7 +2285,12 @@ class TestHeal(unittest.TestCase):
         # The boundary is structural: heal_plan matches
         # platform row shapes only, so no system/toolchain
         # row — with or without a remedyAction, in any
-        # state — can acquire an offer.
+        # state — can acquire an offer. The rust-toolchain
+        # row below carries NO probe-stamped state, so even
+        # the v0.4.3 exception does not reach it: the
+        # exception keys on the state its own probe stamps
+        # (absent/partial), never on the id alone — see
+        # TestRustToolchain for the positive case.
         for row in (
                 {"id": "rust-toolchain", "grade": "MISSING"},
                 {"id": "cargo", "grade": "MISSING",
@@ -2238,6 +2316,453 @@ class TestHeal(unittest.TestCase):
         self.assertIn("Heal all platform items", qml)
         self.assertIn("runHeal", qml)
         self.assertIn("never auto-healed", qml)
+
+
+class TestRustToolchain(unittest.TestCase):
+    """v0.4.3 — the toolchain check + heal. The probe
+    grades PATH first, then the rustup home, and states
+    both versions on a pass; a partial install grades
+    absent with the reason. The heal runs the stubbed
+    installer through the real heal verb: the flip is
+    proven by the re-grade (the fake cargo answering
+    --version from ~/.cargo/bin), never by the stub's
+    say-so, and the heal receipts land in the run's heals
+    list and remedies.jsonl like every heal."""
+
+    ITEM = {"id": "rust-toolchain", "section": "toolchains",
+            "label": "cargo + rustc",
+            "gradeClass": "required",
+            "probe": {"kind": "rust-toolchain"},
+            "remedy": "install rustup",
+            "source": "fixture"}
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="preflight-rust-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = os.path.join(self.tmp, "home")
+        self.bindir = os.path.join(self.tmp, "bin")
+        self.state = os.path.join(self.tmp, "pfstate")
+        self.plugins = os.path.join(self.tmp, "plugins")
+        for d in (self.home, self.bindir, self.state,
+                  self.plugins):
+            os.makedirs(d, exist_ok=True)
+        self.env = base_env({
+            "HOME": self.home,
+            "PATH": self.bindir + ":/usr/bin:/bin",
+            "PREFLIGHT_STATE_DIR": self.state,
+            "PREFLIGHT_PLUGINS_DIR": self.plugins,
+        })
+
+    # -- fixture helpers ------------------------------------
+
+    def stub_bin(self, name, version_line, where=None):
+        path = os.path.join(where or self.bindir, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\necho \"%s\"\n" % version_line)
+        os.chmod(path, 0o755)
+        return path
+
+    def stub_installer(self, body):
+        path = os.path.join(self.bindir, "rustup-stub.sh")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n%s\n" % body)
+        os.chmod(path, 0o755)
+        return path
+
+    def good_installer(self):
+        return self.stub_installer(
+            'mkdir -p "$HOME/.cargo/bin"\n'
+            'cat > "$HOME/.cargo/bin/cargo" <<\'EOS\'\n'
+            '#!/bin/sh\n'
+            'echo "cargo 1.88.0 (fixture)"\n'
+            'EOS\n'
+            'cat > "$HOME/.cargo/bin/rustc" <<\'EOS\'\n'
+            '#!/bin/sh\n'
+            'echo "rustc 1.88.0 (fixture)"\n'
+            'EOS\n'
+            'chmod +x "$HOME/.cargo/bin/cargo" '
+            '"$HOME/.cargo/bin/rustc"')
+
+    def probe(self):
+        old = dict(os.environ)
+        os.environ.update({
+            "HOME": self.home,
+            "PATH": self.env["PATH"],
+        })
+        os.environ.pop("CARGO_HOME", None)
+        try:
+            return lib.probe_rust_toolchain(self.ITEM,
+                                            lib.Ctx())[0]
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def run_items(self):
+        rc, out, _err = run(
+            [os.path.join(BIN, "preflight-run"), "--json",
+             "--items", "rust-toolchain"], self.env)
+        return json.loads(out)
+
+    def heal(self):
+        rc, out, _err = run(
+            [os.path.join(BIN, "preflight-heal"),
+             "rust-toolchain"], self.env)
+        return rc, json.loads(out)
+
+    # -- the probe ------------------------------------------
+
+    def test_absent_grades_missing_and_offers_heal(self):
+        row = self.probe()
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "absent")
+        self.assertIn("cargo ABSENT", row["detail"])
+        self.assertIn("rustc ABSENT", row["detail"])
+        plan = lib.heal_plan(row)
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan["verb"],
+                         [os.path.join(BIN, "preflight-rustup")])
+        self.assertEqual(plan["risk"], "sensitive")
+
+    def test_partial_install_grades_absent_with_reason(self):
+        self.stub_bin("cargo", "cargo 1.88.0 (fixture)")
+        row = self.probe()
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "partial")
+        self.assertIn("cargo present (cargo 1.88.0",
+                      row["detail"])
+        self.assertIn("rustc ABSENT", row["detail"])
+        self.assertIsNotNone(lib.heal_plan(row))
+
+    def test_silent_binary_is_partial_not_present(self):
+        # A cargo that exits 0 but answers nothing is not
+        # a working toolchain.
+        path = os.path.join(self.bindir, "cargo")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\nexit 0\n")
+        os.chmod(path, 0o755)
+        self.stub_bin("rustc", "rustc 1.88.0 (fixture)")
+        row = self.probe()
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "partial")
+        self.assertIn("did not answer --version",
+                      row["detail"])
+
+    def test_pass_on_path_states_both_versions(self):
+        self.stub_bin("cargo", "cargo 1.88.0 (fixture)")
+        self.stub_bin("rustc", "rustc 1.88.0 (fixture)")
+        row = self.probe()
+        self.assertEqual(row["grade"], "PASS")
+        self.assertIn("cargo 1.88.0 (fixture)", row["detail"])
+        self.assertIn("rustc 1.88.0 (fixture)", row["detail"])
+        self.assertEqual(row["state"], "present")
+        self.assertIsNone(lib.heal_plan(row))
+
+    def test_pass_via_rustup_home_states_both_versions(self):
+        cargo_bin = os.path.join(self.home, ".cargo", "bin")
+        self.stub_bin("cargo", "cargo 1.88.0 (fixture)",
+                      where=cargo_bin)
+        self.stub_bin("rustc", "rustc 1.88.0 (fixture)",
+                      where=cargo_bin)
+        row = self.probe()
+        self.assertEqual(row["grade"], "PASS")
+        self.assertIn("cargo 1.88.0 (fixture)", row["detail"])
+        self.assertIn("rustc 1.88.0 (fixture)", row["detail"])
+        self.assertIn("rustup home", row["detail"])
+
+    # -- the heal -------------------------------------------
+
+    def test_heal_installs_and_flips_on_regrade(self):
+        self.env["PREFLIGHT_RUSTUP_INSTALLER"] = \
+            self.good_installer()
+        data = self.run_items()
+        row = data["items"][0]
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertIn("healAction", row)
+        rc, out = self.heal()
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out["healed"])
+        self.assertEqual(out["before"], "MISSING")
+        self.assertEqual(out["after"], "PASS")
+        self.assertIn("cargo 1.88.0", out["afterDetail"])
+        self.assertIn("rustc 1.88.0", out["afterDetail"])
+        saved = json.load(open(os.path.join(
+            self.state, "last-run.json")))
+        self.assertEqual(len(saved["heals"]), 1)
+        self.assertEqual(saved["heals"][0]["id"],
+                         "rust-toolchain")
+        self.assertEqual(saved["items"][0]["grade"], "PASS")
+        lines = open(os.path.join(
+            self.state, "remedies.jsonl")).read().strip() \
+            .splitlines()
+        records = [json.loads(l) for l in lines]
+        self.assertTrue(any(
+            r.get("id") == "rust-toolchain" and "heal" in r
+            for r in records))
+        # One attempt: a second heal refuses satisfied.
+        rc, out = self.heal()
+        self.assertEqual(rc, 3)
+        self.assertEqual(out["refusal"], "already-satisfied")
+
+    def test_heal_failure_keeps_absent_and_states_reason(self):
+        self.env["PREFLIGHT_RUSTUP_INSTALLER"] = \
+            self.stub_installer(
+                'echo "stub installer: network unreachable" '
+                '>&2\nexit 1')
+        data = self.run_items()
+        self.assertEqual(data["items"][0]["grade"], "MISSING")
+        rc, out = self.heal()
+        self.assertEqual(rc, 1, out)
+        self.assertFalse(out["healed"])
+        self.assertEqual(out["after"], "MISSING")
+        self.assertEqual(out["actionExit"], 1)
+        # The installer's error line rides the verb's JSON
+        # (its stderrTail), which the heal carries in the
+        # action output tail — together with the manual
+        # command the verb states on failure.
+        self.assertIn("network unreachable",
+                      out["actionOutputTail"])
+        self.assertIn("sh.rustup.rs", out["actionOutputTail"])
+        saved = json.load(open(os.path.join(
+            self.state, "last-run.json")))
+        self.assertEqual(saved["items"][0]["grade"],
+                         "MISSING")
+        self.assertIn("heal FAILED",
+                      json.dumps(saved["items"][0]))
+
+
+class TestTui(unittest.TestCase):
+    """v0.4.3 — the interactive terminal face. The core is
+    driven directly: rows render from a fixture check set,
+    the heal key routes to the (stubbed) heal runner and
+    the row re-grades in place, and preflight-run's branch
+    predicate keeps every non-TTY invocation on the
+    byte-for-byte stdout contract."""
+
+    def row(self, rid, grade, label, detail="", heal=False):
+        r = {"id": rid, "section": "toolchains",
+             "sectionTitle": "3 · Toolchains and GPU lane",
+             "label": label, "grade": grade,
+             "detail": detail, "remedy": "",
+             "remedyAction": None, "source": "fixture",
+             "gradeClass": "required"}
+        if heal:
+            r["healAction"] = {
+                "verb": ["/fixture/preflight-rustup"],
+                "label": "Install the Rust toolchain "
+                         "(rustup)",
+                "risk": "sensitive", "note": ""}
+        return r
+
+    def make_app(self, rows, **kw):
+        run = {"items": rows,
+               "counts": {}, "verdict": "",
+               "home": "/fixture", "checkedAt": "t",
+               "manifestSource": "seed",
+               "memReceipt": "absent"}
+        app = preflighttui.Tui(
+            run,
+            kw.get("run_provider", lambda: run),
+            kw.get("heal_runner",
+                   lambda rid: {"error": "not stubbed"}),
+            kw.get("regrade", lambda rid: None),
+            kw.get("update_provider",
+                   lambda: ["update: current — fixture"]))
+        app._recount()
+        return app
+
+    def test_render_shows_graded_rows_and_heal_tag(self):
+        app = self.make_app([
+            self.row("rust-toolchain", "MISSING",
+                     "cargo + rustc", "cargo ABSENT", heal=True),
+            self.row("git", "PASS", "git", "git 2.51")])
+        frame = "\n".join(app.render(100, 24))
+        # The header states the premise (the setup machine)
+        # and the machine's stack-readiness verdict.
+        self.assertIn("the setup machine", frame)
+        self.assertIn("NOT READY", frame)
+        self.assertIn("[MISSING] cargo + rustc", frame)
+        self.assertIn("[heal:", frame)
+        self.assertIn("[PASS   ] git", frame)
+        self.assertIn("q quit", frame)
+        # The selection marker rides the first row.
+        sel = [l for l in app.render(100, 24)
+               if l.startswith(">")]
+        self.assertIn("cargo + rustc", sel[0])
+
+    def test_navigation_moves_selection(self):
+        app = self.make_app([
+            self.row("a", "PASS", "alpha"),
+            self.row("b", "PASS", "beta")])
+        app.press("j")
+        self.assertEqual(app.sel, 1)
+        app.press("UP")
+        self.assertEqual(app.sel, 0)
+        app.press("k")
+        self.assertEqual(app.sel, 0)
+
+    def test_heal_key_routes_and_regrades_in_place(self):
+        calls = []
+        healed_row = self.row("rust-toolchain", "PASS",
+                              "cargo + rustc",
+                              "cargo 1.88.0 · rustc 1.88.0")
+
+        def heal_runner(rid):
+            calls.append(rid)
+            return {"healed": True, "before": "MISSING",
+                    "after": "PASS"}
+
+        app = self.make_app(
+            [self.row("rust-toolchain", "MISSING",
+                      "cargo + rustc", "cargo ABSENT",
+                      heal=True)],
+            heal_runner=heal_runner,
+            regrade=lambda rid: healed_row)
+        app.press("h")
+        self.assertEqual(calls, ["rust-toolchain"])
+        self.assertEqual(app.rows[0]["grade"], "PASS")
+        self.assertIn("healed", app.status)
+        self.assertEqual(app.exit_code(), 0)
+
+    def test_heal_key_without_offer_runs_nothing(self):
+        calls = []
+        app = self.make_app(
+            [self.row("git", "MISSING", "git")],
+            heal_runner=lambda rid: calls.append(rid))
+        app.press("h")
+        self.assertEqual(calls, [])
+        self.assertIn("no heal", app.status)
+
+    def test_recheck_replaces_rows(self):
+        first = self.make_app([self.row("a", "MISSING", "a")])
+        second_run = {"items": [self.row("a", "PASS", "a")],
+                      "counts": {"PASS": 1},
+                      "verdict": "ok", "home": "/fixture",
+                      "checkedAt": "t", "manifestSource": "seed",
+                      "memReceipt": "absent"}
+        app = self.make_app(
+            [self.row("a", "MISSING", "a")],
+            run_provider=lambda: second_run)
+        del first
+        app.press("r")
+        self.assertEqual(app.rows[0]["grade"], "PASS")
+        self.assertIn("re-checked", app.status)
+
+    def test_update_section_and_quit(self):
+        app = self.make_app([self.row("a", "PASS", "a")])
+        app.press("u")
+        frame = "\n".join(app.render(100, 24))
+        self.assertIn("UPDATE / CHANNEL", frame)
+        self.assertIn("update: current — fixture", frame)
+        app.press("ESC")
+        self.assertEqual(app.view, "checks")
+        self.assertFalse(app.press("q"))
+
+    def test_non_tty_keeps_stdout_contract(self):
+        # The branch predicate: piped streams never open
+        # the TUI, whatever TERM says.
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader(
+            "preflight_run", os.path.join(BIN, "preflight-run"))
+        spec = importlib.util.spec_from_loader(
+            "preflight_run", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+
+        class FakeStream:
+            def __init__(self, tty):
+                self._tty = tty
+
+            def isatty(self):
+                return self._tty
+
+        old_in, old_out = sys.stdin, sys.stdout
+        old_term = os.environ.get("TERM")
+        try:
+            os.environ["TERM"] = "xterm-256color"
+            os.environ.pop("PREFLIGHT_NO_TUI", None)
+            sys.stdin, sys.stdout = FakeStream(False), \
+                FakeStream(False)
+            self.assertFalse(mod._interactive(None))
+            sys.stdin, sys.stdout = FakeStream(True), \
+                FakeStream(True)
+            self.assertTrue(mod._interactive(None))
+            os.environ["PREFLIGHT_NO_TUI"] = "1"
+            self.assertFalse(mod._interactive(None))
+        finally:
+            sys.stdin, sys.stdout = old_in, old_out
+            if old_term is None:
+                os.environ.pop("TERM", None)
+            else:
+                os.environ["TERM"] = old_term
+            os.environ.pop("PREFLIGHT_NO_TUI", None)
+
+
+    def test_pty_opens_tui_and_q_quits(self):
+        # End to end: preflight-run under a real pty opens
+        # the TUI (premise header, the toolchain row, its
+        # heal tag) instead of printing the text report,
+        # and q quits with the run's exit code.
+        import pty
+        import select
+        tmp = tempfile.mkdtemp(prefix="preflight-pty-")
+        try:
+            home = os.path.join(tmp, "home")
+            state = os.path.join(tmp, "state")
+            plugins = os.path.join(tmp, "plugins")
+            for d in (home, state, plugins):
+                os.makedirs(d)
+            env = base_env({
+                "HOME": home,
+                "PATH": "/usr/bin:/bin",
+                "TERM": "xterm-256color",
+                "PREFLIGHT_STATE_DIR": state,
+                "PREFLIGHT_PLUGINS_DIR": plugins,
+            })
+            env.pop("PREFLIGHT_NO_TUI", None)
+            master, slave = pty.openpty()
+            proc = subprocess.Popen(
+                [os.path.join(BIN, "preflight-run"),
+                 "--items", "rust-toolchain"],
+                stdin=slave, stdout=slave, stderr=slave,
+                env=env, close_fds=True)
+            os.close(slave)
+            buf = b""
+            try:
+                deadline = time.time() + 30
+                while time.time() < deadline \
+                        and b"cargo + rustc" not in buf:
+                    ready, _, _ = select.select(
+                        [master], [], [], 1.0)
+                    if not ready:
+                        if proc.poll() is not None:
+                            break
+                        continue
+                    try:
+                        chunk = os.read(master, 65536)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    buf += chunk
+                self.assertIn(b"cargo + rustc", buf)
+                self.assertIn(b"the setup machine", buf)
+                self.assertIn(b"[heal:", buf)
+                # The text contract's header never prints
+                # on the interactive path.
+                self.assertNotIn(b"fleet box check", buf)
+                os.write(master, b"q")
+                rc = proc.wait(timeout=15)
+                # The toolchain is absent on this fixture
+                # box: the run's exit code is 1.
+                self.assertEqual(rc, 1)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                os.close(master)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 class TestAliasesInstaller(unittest.TestCase):

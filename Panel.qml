@@ -68,9 +68,12 @@ import qs.Commons
 // the row in place with a healed note and a receipt; the
 // Results header carries "Heal all platform items" for
 // the whole set, one attempt per row. System and toolchain
-// items (cargo/rustup, the pinned Chrome, anything sudo or
-// third-party) NEVER heal — they keep their tap-to-run
-// remedy actions above. A conflicted enablement grade
+// items (the pinned Chrome, anything sudo or third-party)
+// NEVER heal — they keep their tap-to-run remedy actions
+// above. The one exception (v0.4.3): the Rust toolchain
+// row, because rustup installs user-scope (no sudo) — its
+// heal is computed the same way, through bin/preflight-rustup.
+// A conflicted enablement grade
 // carries no heal button: a heal never acts on a conflict.
 Item {
   id: root
@@ -778,7 +781,8 @@ Item {
               + "what the checklist declares. Platform rows can also heal: "
               + "their Heal button (and Heal all platform items) acts through "
               + "the fleet's own verbs and re-grades the row in place. System "
-              + "and toolchain items never heal — remedies only."
+              + "and toolchain items never heal — remedies only — except the "
+              + "Rust toolchain: rustup is user-scope, so its row heals too."
             color: Qt.darker(Color.foreground, 1.4)
             font.pixelSize: Style.font.caption
             wrapMode: Text.Wrap

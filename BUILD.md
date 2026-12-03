@@ -1404,3 +1404,149 @@ SoMaCoSF/omarchy-preflight and verified by ls-remote
 pushed head: 69/69 green. The fleet index row
 (somacomarchy-plugins) moves to 0.4.2 in the same act —
 WITNESS's act, not this build's.
+
+## v0.4.3 — the Rust toolchain heals; the terminal face is a TUI; the charter stated (2026-12-03)
+
+Founder gates, in order: a prior crew stopped on an
+execution-risk flag for this tree; the founder then gave
+the explicit go-ahead (2026-12-03 ~02:38 PT: "Go ahead:
+build the toolchain heal in the preflight tree"), a scope
+note the same hour ("the build is for all the panels —
+somacomarchy preflight"), the TUI addition (~03:41 PT:
+"the somacomarchy preflight runs in terminal though — but
+it should open to interactive tui for it rather than
+simply run the checks to stdout"), and the charter line
+(~03:49 PT, below).
+
+**The charter.** "Ours is to set up Omarchy to the
+Somacomarchy stack." Preflight is the SETUP machine —
+stated against the repo-static checkers in the field: it
+takes a stock Omarchy install and brings the whole
+machine to the Somacomarchy stack (fleet installed and
+current, toolchain standing, services seated), for all
+panels. Its checks grade the machine for every panel,
+not for itself; the toolchain item below is that premise
+in one row, and the new TUI's header line states the
+premise with the machine's stack-readiness verdict
+(meaning-layer law: premise visible, gloss first).
+
+**The toolchain item.** The founder's box had no cargo:
+`forma-install` refused "cargo not found on PATH" and the
+browser lane graded ABSENT for the same gap, while
+Preflight — which had healed Blender onto that box — had
+no toolchain item that could act. The seed's
+`rust-toolchain` row ("cargo + rustc", toolchains section,
+required) now runs a dedicated probe
+(`probe: {"kind": "rust-toolchain"}`):
+
+- Resolution is PATH first, then the rustup home
+  (`$CARGO_HOME/bin`, else `~/.cargo/bin`) — the probe
+  grades the machine, so a toolchain rustup just landed
+  is visible to the heal flow's re-grade before any shell
+  restart puts it on PATH.
+- A PASS states BOTH versions (each binary run with
+  `--version`, first lines carried) — never a bare
+  checkmark — and stamps `state: "present"`.
+- One of the pair missing, or a binary found but not
+  answering `--version`, is a partial install: it grades
+  MISSING (required class) WITH the reason in the detail
+  and stamps `state: "partial"`; neither found stamps
+  `"absent"`.
+- The item is fleet-wide machine readiness: its remedy
+  and source name the dependents the toolchain serves —
+  the forma engine build (forma-install), the forma
+  geometry lane bridge, the browser-host lane, and
+  CLI/engine builds generally — so an absent grade reads
+  as a fleet blocker with those names, not as a
+  preflight-self complaint.
+
+**The heal, and why this one item earns it.** The
+standing boundary (v0.4.0) gives system and toolchain
+items no heal actions. That rule was written for
+system-scope installs — sudo, package managers,
+third-party trees. rustup is USER-scope: it installs
+into `~/.cargo` + `~/.rustup` with no sudo and no system
+write. That scope difference is the whole argument, and
+it is recorded here and at every surface that states the
+boundary (the runner's healing comment, the heal verb's
+docstring, the panel's header comment and intro text,
+the README, the manifest description): `heal_plan`
+gains exactly one branch — the toolchain row's id plus
+its own probe-stamped absent/partial state — offering
+`bin/preflight-rustup` as a computed `healAction` (risk
+"sensitive"). No other system or toolchain row can reach
+it; the pinned Chrome and everything else keep their
+tap-to-run remedies, and a stateless rust row still gets
+nothing (the suite's boundary witness now keys on that).
+
+`bin/preflight-rustup` runs the official installer
+non-interactively — fetched from https://sh.rustup.rs,
+run as `sh <installer> -y --default-toolchain stable`,
+default profile (the forma / geometry / browser-host /
+CLI builds need full cargo) — and prints one JSON object
+with the exit, the output tails, and the manual command
+(`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable`).
+The flow is the heal lane's own: `bin/preflight-heal`
+re-probes fresh, acts once, re-probes, and the row flips
+only on the re-grade's evidence (cargo `--version`
+answering); the receipt lands as every heal's does (mem
+`body.heal`, `remedies.jsonl`, the run's `heals` list in
+`last-run.json`). A failed installer leaves the row
+absent with the reason — the heal record carries the
+installer's error line and the manual command. The heal
+fires only on the operator's press (the panel's Heal
+button, Heal-all — which now includes this row when it
+carries the offer — the CLI's sensitive class, or the
+TUI's heal key), never automatically.
+`PREFLIGHT_RUSTUP_INSTALLER` is the fixture seam (a local
+script instead of the download); `PREFLIGHT_RUSTUP_URL`
+overrides the fetch URL.
+
+**Parity, honestly restated.** The skill checker
+(`omarchy-preflight` skill) probes PATH only. The
+plugin's probe deliberately diverges (rustup home, both
+versions, the heal), so the rust row joins the
+plugin-only modulo in both parity tests
+(`NEW_LABELS`/`NEW_IDS`), with the skill's copy of the
+row dropped from the comparison as well. On this VM the
+divergence is live: the skill grades the row MISSING
+(this shell's PATH has no cargo) while the plugin grades
+it PASS via `~/.cargo/bin`, where a working toolchain
+stands.
+
+**The terminal face is a TUI.** `bin/preflight-run` on an
+interactive terminal (stdin and stdout both TTYs, no
+`--json`, `TERM` present, `PREFLIGHT_NO_TUI` unset) opens
+`bin/preflighttui.py` instead of printing: the premise
+header with the stack-readiness verdict, check items as
+navigable rows with their grades (j/k and the arrow keys
+move), `h` heals the selected row through the same
+`bin/preflight-heal` verb with the same receipts and the
+row re-grades in place, `r` re-checks in place, `u` opens
+the update/channel section (this plugin's update standing
+per SOM-DOC-11016 and the channel's state, read-only),
+`q` quits with the run's exit code. The core
+(render/press) is pure text, driven directly by the
+tests; the shell under it is a curses-free raw-terminal
+loop. When NOT a TTY — piped, scripted, the channel
+machinery — the stdout contract is unchanged, byte for
+byte: nothing in the TUI module is imported on that path,
+and the branch predicate is itself under test.
+
+**Fixtures.** PATH-without-cargo grades absent with the
+heal offered; a stub installer landing a fake cargo that
+answers `--version` flips the row to PASS on re-grade
+(heals list + `remedies.jsonl` receipts asserted, second
+heal refuses already-satisfied); a failing installer
+keeps it absent with the installer's error line and the
+manual command in the record; partial and silent-binary
+states grade absent with their reasons; the heal-all
+witness now expects the toolchain row among the offered
+(4 attempted, 3 healed); the fixture box's cargo stub
+answers `--version` so the clean-79 run stays clean; the
+TUI renders rows from a fixture check set, a heal
+keypress routes to the stub heal and re-grades in place,
+and a PTY end-to-end run opens the TUI (premise header,
+toolchain row, heal tag; the text header never prints)
+and quits on `q` with the run's exit code. Tree suite:
+84/84 green (75 main + 9 channel).

@@ -101,7 +101,7 @@ PROBE_KINDS = (
     "fleet-plugins", "plugin-dir", "mem-db", "ryd-engine",
     "forma-install", "aliases-block", "forma-mcp", "mcp-scan",
     "cli-binaries", "cli-invocations", "container-records",
-    "container-fleet",
+    "container-fleet", "rust-toolchain",
 )
 GRADE_CLASSES = ("required", "optional", "manual")
 REMEDY_RISKS = ("act", "sensitive")
@@ -965,6 +965,85 @@ def probe_which_all(item, ctx):
         "%s %s" % (t, "present" if found[t] else "ABSENT")
         for t in targets)
     return [result(item, absent_grade(item), detail)]
+
+
+def _rustup_bin_dir():
+    """The bin dir of the rustup-managed toolchain home:
+    $CARGO_HOME/bin, else ~/.cargo/bin. rustup installs
+    there by definition, so a toolchain the installer just
+    landed is findable there before any shell restart puts
+    it on PATH."""
+    cargo_home = os.environ.get("CARGO_HOME") \
+        or os.path.join(home(), ".cargo")
+    return os.path.join(cargo_home, "bin")
+
+
+def _toolchain_binary(name):
+    """(path, via_rustup_home) for one toolchain binary:
+    PATH first, then the rustup home's bin dir."""
+    path = shutil.which(name)
+    if path:
+        return path, False
+    cand = os.path.join(_rustup_bin_dir(), name)
+    if os.path.isfile(cand) and os.access(cand, os.X_OK):
+        return cand, True
+    return None, False
+
+
+def probe_rust_toolchain(item, ctx):
+    """The Rust toolchain, graded as fleet-wide machine
+    readiness (v0.4.3): Preflight's checks grade the
+    machine for every panel, and this is the build input
+    the forma engine build, the forma geometry lane
+    bridge, the browser-host lane and the CLI/engine
+    builds all stand on — an absent grade is a fleet
+    blocker, and the row says so through its remedy and
+    source. Both versions are stated on a PASS (never a
+    bare checkmark): each binary is run with --version
+    and its first line carried. A binary found but not
+    answering, or only one of the pair found, is a
+    partial install: it grades absent WITH the reason,
+    and the row stamps the state the heal table reads
+    ("absent" / "partial" / "present")."""
+    found = {}
+    for name in ("cargo", "rustc"):
+        path, via_home = _toolchain_binary(name)
+        version = None
+        if path:
+            r = run_cmd([path, "--version"])
+            if r is not None and r[0] == 0 and r[1]:
+                version = first_line(r[1])
+        found[name] = {"path": path, "viaHome": via_home,
+                       "version": version}
+    cargo, rustc = found["cargo"], found["rustc"]
+    if cargo["version"] and rustc["version"]:
+        detail = "%s · %s" % (cargo["version"],
+                              rustc["version"])
+        if cargo["viaHome"] or rustc["viaHome"]:
+            detail += " (via the rustup home %s)" \
+                      % _rustup_bin_dir()
+        row = result(item, "PASS", detail)
+        row["state"] = "present"
+        return [row]
+    parts = []
+    for name in ("cargo", "rustc"):
+        f = found[name]
+        if f["version"]:
+            parts.append("%s present (%s)"
+                         % (name, f["version"]))
+        elif f["path"]:
+            parts.append("%s at %s did not answer --version "
+                         "— partial install" % (name, f["path"]))
+        else:
+            parts.append("%s ABSENT" % name)
+    state = "absent" if not cargo["path"] and not rustc["path"] \
+        else "partial"
+    row = result(item, absent_grade(item),
+                 ", ".join(parts) + " — no working Rust "
+                 "toolchain on PATH or in the rustup home "
+                 "(%s)" % _rustup_bin_dir())
+    row["state"] = state
+    return [row]
 
 
 def probe_cmd(item, ctx):
@@ -1956,6 +2035,7 @@ PROBES = {
     "cli-invocations": probe_cli_invocations,
     "container-records": probe_container_records,
     "container-fleet": probe_container_fleet,
+    "rust-toolchain": probe_rust_toolchain,
 }
 
 
@@ -2202,12 +2282,31 @@ def persist_remedy(record):
 # fleet index's entries (install / enable / update), their
 # derived registration and update-state rows, the CLI
 # aliases block, and the CLI command placement. System and
-# toolchain items (cargo/rustup, the pinned Chrome, git,
-# anything sudo or third-party) NEVER gain a healAction:
-# the classification below matches only platform row ids
-# and platform states, so a system row cannot acquire one
-# by construction, and those rows keep their tap-to-run
+# toolchain items (the pinned Chrome, git, anything sudo
+# or third-party) NEVER gain a healAction: the
+# classification below matches only platform row ids and
+# platform states, so a system row cannot acquire one by
+# construction, and those rows keep their tap-to-run
 # remedyActions exactly as before.
+#
+# v0.4.3 adds ONE named exception, by founder order: the
+# Rust toolchain row. The standing rule above was written
+# for system-scope installs (sudo, package managers,
+# third-party trees); rustup is USER-scope — it installs
+# into ~/.cargo + ~/.rustup with no sudo and no system
+# write — so this one toolchain item earns a heal where
+# the others do not. The exception is a single branch in
+# heal_plan matching the toolchain row's id plus the
+# absent/partial state its own probe stamps; no other
+# system or toolchain row can reach it, and the offer's
+# act is this plugin's own bin/preflight-rustup verb.
+# The item itself is fleet-wide machine readiness, not a
+# preflight-self check: the toolchain is the build input
+# for the forma engine build, the forma geometry lane
+# bridge, the browser-host lane and CLI/engine builds
+# generally, so its absent grade reads as a fleet
+# blocker naming those dependents (checks.json carries
+# the names in the item's remedy and source).
 #
 # Offers are computed from the row's stamped `state` (the
 # probes stamp the machine-readable state they graded
@@ -2363,6 +2462,29 @@ def heal_plan(row):
                      "tui-unplaced"):
             return _cli_install_offer(
                 "Install / repair the CLI command")
+        return None
+    if rid == "rust-toolchain":
+        # The one toolchain exception (v0.4.3, founder
+        # order): rustup installs user-scope (~/.cargo +
+        # ~/.rustup, no sudo), so this row heals where
+        # system-scope toolchain rows never do. The act is
+        # this plugin's own installer verb; the flip is
+        # proven by the heal flow's re-probe, never by the
+        # installer's say-so.
+        if state in ("absent", "partial"):
+            return offer(
+                [os.path.join(plugin_dir(), "bin",
+                              "preflight-rustup")],
+                "Install the Rust toolchain (rustup)",
+                "sensitive",
+                "rustup, the official installer, run "
+                "non-interactively by this plugin's own "
+                "verb (bin/preflight-rustup): user scope "
+                "only — ~/.cargo + ~/.rustup, no sudo, no "
+                "system write. The toolchain serves every "
+                "panel's Rust builds (the forma engine, "
+                "the forma geometry lane bridge, the "
+                "browser-host lane, the CLI/engine builds)")
         return None
     return None
 

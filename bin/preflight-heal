@@ -15,9 +15,14 @@ platform boundary: only fleet-platform rows (a fleet
 index entry's install / enable / update, a registration
 stale copy, an available update state, the CLI aliases
 block, the CLI command placement) can carry one. System
-and toolchain rows — cargo, the pinned Chrome, anything
-sudo or third-party — never carry one, by construction,
-and keep their tap-to-run remedies.
+and toolchain rows — the pinned Chrome, anything sudo or
+third-party — never carry one, by construction, and keep
+their tap-to-run remedies. The one exception (v0.4.3,
+founder order) is the Rust toolchain row: rustup is
+user-scope (~/.cargo + ~/.rustup, no sudo), so heal_plan
+computes its heal (bin/preflight-rustup) from the state
+its own probe stamps — the exception is that one row,
+not a widening of the boundary.
 
 The flow, per heal:
 

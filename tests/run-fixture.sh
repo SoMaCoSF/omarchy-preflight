@@ -45,7 +45,7 @@ stub omarchy-shell 'if [ "$1 $2" = "shell ping" ]; then echo pong; fi
 if [ "$1 $2" = "shell listShellConfig" ]; then cat "$HOME/.config/omarchy/shell.json"; fi
 exit 0'
 stub hyprctl 'echo "hyprctl v0.45.0 (fixture)"; exit 0'
-stub cargo 'exit 0'
+stub cargo 'echo "cargo 1.88.0 (fixture)"; exit 0'
 stub rustc 'echo "rustc 1.88.0 (fixture)"; exit 0'
 stub bun 'echo "1.2.0"; exit 0'
 stub grim 'exit 0'

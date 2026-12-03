@@ -45,7 +45,7 @@ CLI's sensitive class (SOM-DOC-11051), refused there without
 its human-present discipline; the panel offers no agent path
 of its own.
 
-## Healing (the platform only, v0.4.0)
+## Healing (the platform only, v0.4.0; one toolchain exception, v0.4.3)
 
 A heal is computed, not declared. Each graded row carries a
 machine-readable `state`, and the runner computes a
@@ -72,10 +72,25 @@ each offered row once. Every heal receipts (mem `body.heal`,
 `last-run.json`).
 
 The boundary is structural: system and toolchain items
-(cargo/rustup, the pinned Chrome, anything sudo or
-third-party) can never carry a healAction — the
-classification matches platform row shapes only — and keep
-their tap-to-run remedies. Enablement itself is graded from
+(the pinned Chrome, anything sudo or third-party) can
+never carry a healAction — the classification matches
+platform row shapes only — and keep their tap-to-run
+remedies. The one exception (v0.4.3, founder order) is
+the **Rust toolchain**: the boundary was drawn for
+system-scope installs, and rustup is user-scope
+(`~/.cargo` + `~/.rustup`, no sudo), so the
+`cargo + rustc` row carries a computed heal whose act is
+this plugin's own `bin/preflight-rustup` (the official
+installer, non-interactive, default toolchain stable,
+default profile), receipted like every heal and proven
+by the re-probe — cargo `--version` answering — never by
+the installer's say-so. The item is fleet-wide machine
+readiness, not a preflight-self check: its absent grade
+is a fleet blocker naming the dependents (the forma
+engine build, the forma geometry lane bridge, the
+browser-host lane, CLI/engine builds), and its probe
+states both versions on a pass, checking PATH and the
+rustup home. Enablement itself is graded from
 the running shell's effective config (`shell
 listShellConfig`, the object the shell's registry reads)
 cross-checked against the user `shell.json` under the
@@ -160,7 +175,8 @@ omarchy plugin add https://github.com/SoMaCoSF/omarchy-preflight --enable
 | Verb | What it does |
 |---|---|
 | `bin/preflight-probe` | One JSON status object for the panel |
-| `bin/preflight-run [--json] [--all] [--items a,b]` | Run the selected checks; exit 1 when a run item is MISSING |
+| `bin/preflight-run [--json] [--all] [--items a,b]` | Run the selected checks; exit 1 when a run item is MISSING. On an interactive TTY (no `--json`) it opens the TUI instead: navigable graded rows, `h` heals the selected row through `bin/preflight-heal`, `r` re-checks in place, `u` shows the update/channel section, `q` quits. Piped output is byte-for-byte unchanged; `PREFLIGHT_NO_TUI=1` forces text |
+| `bin/preflight-rustup` | The toolchain heal's act: the official rustup installer, non-interactive, user scope only; one JSON object with the exit and the manual command |
 | `bin/preflight-remedy <check-id> [--force]` | Run the one remedy action a check declares; one JSON object with before -> after |
 | `bin/preflight-heal <row-id>` / `--all-platform` | Run one computed platform heal (or one attempt per healable row); act -> re-probe -> the row re-grades in place in `last-run.json`, receipted |
 | `bin/preflight-state get|set` | The panel's settings (tab, shape, selection) |
