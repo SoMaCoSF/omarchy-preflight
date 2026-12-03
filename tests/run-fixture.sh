@@ -193,11 +193,37 @@ RC
 for port in 8765 8791 18765; do
   python3 - "$port" << 'PY' &
 import socket, sys, time
+# Answer like the services themselves: an HTTP request
+# gets a minimal 200 response. A bind-and-sleep listener
+# (the pre-v0.4.1 shape) satisfies a bare connect but not
+# the serve probe's HTTP reading (GET /health, the
+# tessera-probe contract), so it no longer fixtures PASS.
 s = socket.socket()
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", int(sys.argv[1])))
-s.listen(1)
-time.sleep(30)
+s.listen(5)
+s.settimeout(0.5)
+resp = (b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\n"
+        b"Connection: close\r\n\r\n{\"status\":\"ok\"}")
+end = time.time() + 30
+while time.time() < end:
+    try:
+        conn, _ = s.accept()
+    except socket.timeout:
+        continue
+    except OSError:
+        break
+    try:
+        conn.settimeout(1.0)
+        try:
+            conn.recv(4096)
+        except OSError:
+            pass
+        conn.sendall(resp)
+    except OSError:
+        pass
+    finally:
+        conn.close()
 PY
   PIDS="$PIDS $!"
 done

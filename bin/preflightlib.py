@@ -80,6 +80,7 @@ run. System/toolchain rows never gain a healAction.
 """
 
 import datetime
+import http.client
 import json
 import os
 import shutil
@@ -213,6 +214,28 @@ def tcp_open(port, timeout=1.0):
                                       timeout=timeout):
             return True
     except OSError:
+        return False
+
+
+def http_health_ok(port, timeout=2.0):
+    """The Tessera serve's own contract, read in its probe
+    (tessera-panel/bin/tessera-probe): the serve is up iff
+    GET /health answers with a success status — the probe
+    runs curl -sf on exactly that URL and reports
+    server.up=false otherwise. A listener that accepts and
+    closes is therefore NOT a serving Tessera, however open
+    its port is; probe_tessera_serve carries this strict
+    reading since v0.4.1 (it previously graded a bare
+    connect PASS, laxer than the serve's own probe)."""
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port,
+                                          timeout=timeout)
+        conn.request("GET", "/health")
+        resp = conn.getresponse()
+        resp.read()
+        conn.close()
+        return resp.status < 400
+    except (OSError, http.client.HTTPException):
         return False
 
 
@@ -1092,12 +1115,14 @@ def probe_tessera_serve(item, ctx):
                        "the port file at %s is unreadable, so the "
                        "serve cannot be graded" % port_file,
                        remedy="")]
-    if tcp_open(port):
+    if http_health_ok(port):
         return [result(item, "PASS",
-                       "answering on 127.0.0.1:%d (port file)" % port)]
+                       "answering HTTP on 127.0.0.1:%d "
+                       "(GET /health, port file)" % port)]
     return [result(item, "MISSING",
                    "the port file names %d but nothing answers "
-                   "there; the serve is down or the file is stale"
+                   "HTTP there; the serve is down, the file is "
+                   "stale, or what listens is not the serve"
                    % port,
                    remedy="Restart the serve from the Tessera "
                           "panel; tessera-serve removes the port "

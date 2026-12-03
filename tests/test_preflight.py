@@ -117,6 +117,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -187,7 +188,27 @@ class Listener(threading.Thread):
     """A loopback answerer with a clean lifecycle: accept with
     a timeout, stop on request, join on teardown — a leaked
     listener would poison the VM-parity test that runs later in
-    the same process."""
+    the same process.
+
+    It answers the way the services it stands in for answer:
+    a request gets a minimal HTTP 200 response, never a
+    silent close (v0.4.1). The pre-v0.4.1 answerer accepted
+    and closed without sending a byte; that fixture was
+    weaker than the Tessera serve's own probe contract
+    (tessera-panel/bin/tessera-probe: GET /health must
+    answer with a success status), and the serve row's
+    grade against it depended on which side of the
+    connect/close race a run landed — the parity flake.
+    A peer that resets mid-exchange must not kill the
+    thread either: an answerer dying silently mid-class
+    leaves the port to the listen backlog and the grades
+    to chance."""
+
+    RESPONSE = (b"HTTP/1.1 200 OK\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Content-Length: 15\r\n"
+                b"Connection: close\r\n\r\n"
+                b'{"status":"ok"}')
 
     def __init__(self, port):
         super().__init__(daemon=True)
@@ -196,16 +217,29 @@ class Listener(threading.Thread):
         self.sock = socket.socket()
         self.sock.setsockopt(socket.SOL_SOCKET,
                              socket.SO_REUSEADDR, 1)
-        try:
-            self.sock.bind(("127.0.0.1", port))
-            self.sock.listen(5)
-            self.sock.settimeout(0.25)
-        except OSError:
-            # Something already answers on this port (a prior
-            # class's listener not yet reaped): the checks only
-            # need an answerer, so proceed without owning it.
-            self.sock.close()
-            self.sock = None
+        self.sock = self._bind()
+
+    def _bind(self):
+        # A prior class's listener on the same port may
+        # still be reaping: retry the bind over a short
+        # window before falling back to not owning the
+        # port, so this class's answerer is its own.
+        deadline = time.time() + 2.5
+        while True:
+            try:
+                self.sock.bind(("127.0.0.1", self.port))
+                self.sock.listen(5)
+                self.sock.settimeout(0.25)
+                return self.sock
+            except OSError:
+                if time.time() >= deadline:
+                    # Something already answers on this port
+                    # (a prior class's listener not yet
+                    # reaped): the checks only need an
+                    # answerer, so proceed without owning it.
+                    self.sock.close()
+                    return None
+                time.sleep(0.05)
 
     def run(self):
         if self.sock is None:
@@ -213,11 +247,27 @@ class Listener(threading.Thread):
         while not self.stopped.is_set():
             try:
                 conn, _ = self.sock.accept()
-                conn.close()
             except socket.timeout:
+                continue
+            except ConnectionAbortedError:
+                # A queued connection the peer abandoned
+                # before accept: an everyday event when the
+                # prober connects and closes at once, never
+                # a reason to stop answering.
                 continue
             except OSError:
                 break
+            try:
+                conn.settimeout(1.0)
+                try:
+                    conn.recv(4096)
+                except OSError:
+                    pass
+                conn.sendall(self.RESPONSE)
+            except OSError:
+                pass
+            finally:
+                conn.close()
 
     def stop(self):
         self.stopped.set()
@@ -554,6 +604,107 @@ class FixtureCase(unittest.TestCase):
         rc, out, _err = run([sys.executable, SKILL_CHECKER,
                              "--json"], self.env)
         return rc, json.loads(out)
+
+
+class TestTesseraServeProbe(unittest.TestCase):
+    """v0.4.1 — the serve probe carries the serve's own
+    contract (tessera-panel/bin/tessera-probe: the serve is
+    up iff GET /health answers with a success status, the
+    curl -sf reading). A bare connect no longer grades
+    PASS: an accept-and-close listener is not a serving
+    Tessera, and the pre-v0.4.1 probe's connect-only grade
+    is what let the fixture's silent-close answerer set
+    the two implementations' grades racing (the parity
+    flake, recorded in BUILD.md)."""
+
+    ITEM = {"id": "tessera-serve", "section": "serve",
+            "label": "Tessera serve answering",
+            "source": "tessera-serve port file (fixture)"}
+
+    def free_port(self):
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        return port
+
+    def grade(self, port):
+        home = tempfile.mkdtemp(prefix="preflight-serve-")
+        self.addCleanup(shutil.rmtree, home, True)
+        state = os.path.join(home, ".local", "state",
+                             "omarchy", "tessera")
+        os.makedirs(state)
+        with open(os.path.join(state, "port"), "w") as fh:
+            fh.write("%d\n" % port)
+        old = dict(os.environ)
+        os.environ["HOME"] = home
+        os.environ.pop("XDG_STATE_HOME", None)
+        try:
+            rows = lib.probe_tessera_serve(dict(self.ITEM),
+                                           lib.Ctx())
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        self.assertEqual(len(rows), 1)
+        return rows[0]["grade"]
+
+    def test_http_answer_passes(self):
+        lst = Listener(self.free_port())
+        lst.start()
+        self.addCleanup(lst.stop)
+        self.assertEqual(self.grade(lst.port), "PASS")
+
+    def test_accept_and_close_is_missing(self):
+        # The pre-v0.4.1 fixture answerer: accepts, sends
+        # nothing, closes. tessera-probe reports such a
+        # listener down (its /health curl gets no answer);
+        # the serve probe must agree.
+        class Closer(threading.Thread):
+            def __init__(inner, port):
+                super().__init__(daemon=True)
+                inner.sock = socket.socket()
+                inner.sock.setsockopt(
+                    socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                inner.sock.bind(("127.0.0.1", port))
+                inner.sock.listen(5)
+                inner.sock.settimeout(0.25)
+                inner.stopped = threading.Event()
+
+            def run(inner):
+                while not inner.stopped.is_set():
+                    try:
+                        conn, _ = inner.sock.accept()
+                        conn.close()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+
+            def stop(inner):
+                inner.stopped.set()
+                inner.sock.close()
+                inner.join(timeout=2)
+
+        closer = Closer(self.free_port())
+        closer.start()
+        self.addCleanup(closer.stop)
+        port = closer.sock.getsockname()[1]
+        self.assertEqual(self.grade(port), "MISSING")
+
+    def test_http_error_is_missing(self):
+        class ErrorListener(Listener):
+            RESPONSE = (b"HTTP/1.1 500 Internal Server Error"
+                        b"\r\nContent-Length: 0\r\n"
+                        b"Connection: close\r\n\r\n")
+
+        lst = ErrorListener(self.free_port())
+        lst.start()
+        self.addCleanup(lst.stop)
+        self.assertEqual(self.grade(lst.port), "MISSING")
+
+    def test_nothing_listening_is_missing(self):
+        self.assertEqual(self.grade(self.free_port()),
+                         "MISSING")
 
 
 class TestManifestShape(unittest.TestCase):

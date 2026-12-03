@@ -1181,3 +1181,105 @@ act.
   prefers each plugin's own verbs and the manager's
   apply, and uses the CLI only when it is already on
   PATH.
+
+## v0.4.1 — the parity flake killed: the serve probe carries the serve's own contract (2026-12-03)
+
+The intermittent flake recorded in the v0.4.0 Tests
+section above is closed here. It lived only in
+`test_parity_with_skill_checker`: on a fresh clone of
+v0.4.0 the 56-test suite passed roughly half of runs,
+and every failure was that one test — the skill-side
+run exiting 1 with the "Tessera serve answering" row
+graded MISSING where the plugin's own run graded PASS
+against the same fixture answerer on 127.0.0.1:18765
+(the grade diff as reproduced by the fresh-clone
+diagnosis crew, 2026-12-03 ~00:38 PT).
+
+### The semantic difference, and the decision
+
+The two serve probes did not mean the same thing by
+"answering":
+
+- The plugin's `probe_tessera_serve` (and the skill
+  checker's twin) graded a bare TCP connect: if
+  anything accepted on the port, PASS.
+- The serve's OWN probe — `tessera-panel/bin/
+  tessera-probe`, the panel's only source of serve
+  truth — defines up as an HTTP answer: it runs
+  `curl -sf` on `GET /health` (and reads `/version`
+  and `/v1/models` off the same API; its header names
+  the serve HTTP API as the contract) and reports
+  `server.up: false` when that GET does not succeed.
+
+Decided from that contract, not by preference: **a
+listener that accepts and closes is not a serving
+Tessera.** tessera-probe would report it down while
+preflight graded it PASS — the plugin's probe was the
+laxer one, so the plugin's probe is the one that
+tightened. Since v0.4.1 `probe_tessera_serve` grades
+through `http_health_ok` (bin/preflightlib.py): PASS
+requires GET /health to return a success status
+(< 400, the curl -sf reading) on the port the port
+file names; a connect that yields no HTTP answer —
+silent close, an error status, a non-HTTP listener —
+grades MISSING with the detail naming that reading.
+The skill checker keeps its connect-only probe: that
+checker is the design source for the checklist's
+shape, not for the serve's semantics, and the serve's
+semantics live in the serve's own tree. The one row
+where the two implementations now deliberately differ
+is this one; on any machine whose tessera port is
+either truly served or truly silent their grades
+coincide, and where an accept-and-close impostor
+holds the port the plugin's MISSING is the true grade
+by the serve's own contract.
+
+### The fixture, aligned to the stricter reading
+
+The test fixture's `Listener` (tests/test_preflight.py)
+accepted and closed without sending a byte — a fixture
+weaker than the contract it was proving, so the serve
+row's grade rode on connect/close timing across the
+suite's class handoffs. It now answers the way the
+services it stands in for answer: the request is read
+and a minimal HTTP 200 (`{"status":"ok"}`) is sent.
+Two lifecycle hardenings ride with it, same class of
+defect: the bind retries over a short window while a
+prior class's listener on the same port is still
+reaping (instead of silently not owning the port and
+trusting the dying answerer), and an abandoned queued
+connection (`ConnectionAbortedError` on accept — the
+everyday result of a prober that connects and closes
+at once) no longer has a path to kill the thread; a
+peer reset mid-exchange is swallowed per connection.
+`tests/run-fixture.sh`'s listeners got the same
+answering shape (they were bind-and-sleep: enough for
+a bare connect, not for the HTTP reading); its
+documented counts are unchanged (PASS 65 · MISSING 0 ·
+OPTIONAL 8 · UNKNOWN 0 · MANUAL 6, EXIT=0).
+
+### Tests (60, tree + fresh clone)
+
+Four new tests in `TestTesseraServeProbe` pin the
+tightened semantics against the probe directly: an
+HTTP-answering listener grades PASS; the old
+accept-and-close answerer grades MISSING; an HTTP 500
+answer grades MISSING; a silent port grades MISSING.
+Tree suite: 60/60 green. Fresh-clone proof, run after
+the ship commit: six consecutive full-suite runs on
+clones of the pushed head, all green (the tally is
+recorded with the ship receipt below).
+
+### Honest remainders
+
+- The tightening changes one real-box behavior by
+  design: a box whose tessera port file names a port
+  held by a non-HTTP listener now grades the serve
+  MISSING where v0.4.0 graded PASS. That is the
+  serve's own probe agreeing, stated here at the same
+  size as the change.
+- The generic `tcp` probe kind (RYD dashboard, forma
+  server) stays connect-only: those services' own
+  probes were not read for an HTTP contract in this
+  build, and this change does not reach beyond the
+  serve row it was diagnosed on.
