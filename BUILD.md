@@ -861,3 +861,18 @@ left in the generator: it mirrors each plugin's own
 UNKNOWN row naming exactly that, never silence — moving
 the record into the fleet index itself is the natural
 next step and is the index's call, not this build's.
+
+## v0.3.1 — a container widget declared (SOM-DOC-11054 §11, 2026-12-02)
+
+The registration gains a `widgets` array in its
+`container` section declaring the last-verdict reading —
+`{id: "verdict", type: "state", source:
+"state:preflight/last-run.json:verdict", gloss: "last
+verdict"}`. The container's header strip (container
+v0.3.0) renders it while this surface is displayed: the
+verdict string of the last run this panel recorded,
+resolved by the container's probe from this plugin's own
+state dir — the same last-run.json the Results tab reads
+— with the chip showing the short face ("NOT READY",
+"READY") and a stale grade when the run is older than a
+day. Nothing else changes; the suite stays green (42).
