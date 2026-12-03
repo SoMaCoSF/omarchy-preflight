@@ -2199,3 +2199,14 @@ In-tree proof on the shipped bytes: 141/141 green
 Panel.qml / Content.qml). QML rendering on the
 founder's box remains the acceptance grade, as every
 wave.
+
+Ship receipt (v0.4.7): feature commit `e1d54ef` on
+SoMaCoSF/omarchy-preflight main, verified by ls-remote.
+Fresh-clone proof RUN on the pushed head: a clone
+beside the qml-rig (so the load gate executes rather
+than stating its skip) ran 141/141 green, zero skips,
+and its fake-box fixture green (82 items, PASS 68 ·
+OPTIONAL 8 · MANUAL 6, exit 0); the clone was removed
+after the proof. The fleet index row
+(somacomarchy-plugins) moves to 0.4.7 — WITNESS's act,
+not this build's.
