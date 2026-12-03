@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+# Ghost Catalog: SOM-DOC-11064 | somacomarchy.preflight | SoMaCoSF
+"""somacomarchy.preflight channel: the preflight side of the
+Witness update loop (SOM-DOC-11064).
+
+  preflight-channel status   the local channel standing, no
+                             network: state word, last ids,
+                             an unpushed-response flag, and
+                             the last sync's record. The
+                             Update section renders this.
+  preflight-channel sync     one crank of the loop: push the
+                             box agent's TESSERA turns to this
+                             repo, pull Witness's new turns
+                             into the local channel.md, hand
+                             an unanswered instruction to the
+                             conversation panel's channel verb
+                             for injection, and persist the
+                             report to the state dir's
+                             channel-state.json.
+
+Both print one JSON object. Exit 0 on handled paths; the
+grades inside the JSON carry the failures (a push the box
+cannot make is PUSH-BLOCKED with the git reason — a response
+is never claimed sent that was not).
+
+Usage: preflight-channel status | sync
+"""
+
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import channellib as lib  # noqa: E402
+
+
+def main(argv):
+    if len(argv) >= 2 and argv[1] == "status":
+        print(json.dumps(lib.status(), indent=1))
+        return 0
+    if len(argv) >= 2 and argv[1] == "sync":
+        # One compact line: the update act and the injection
+        # hand-off parse this output whole.
+        print(json.dumps(lib.sync()))
+        return 0
+    print(json.dumps({"error": "usage: preflight-channel "
+                               "status | sync"}))
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -97,6 +97,7 @@ Item {
   readonly property string docsPath: pluginDir + "bin/preflight-docs"
   readonly property string updateCheckPath: pluginDir + "bin/preflight-update-check"
   readonly property string updatePath: pluginDir + "bin/preflight-update"
+  readonly property string channelPath: pluginDir + "bin/preflight-channel"
   readonly property string restartPath: pluginDir + "bin/preflight-restart"
 
   property bool settingsLoaded: false
@@ -107,6 +108,8 @@ Item {
   property bool running: false
   property bool checking: false
   property bool updating: false
+  property bool channelSyncing: false
+  property string channelNote: ""
   property bool manifestBusy: false
   property string lastVerdict: ""
   property string manifestNote: ""
@@ -297,6 +300,32 @@ Item {
     updating = true
     root.lastVerdict = ""
     updateProcess.running = true
+  }
+
+  function syncChannel() {
+    if (channelSyncing) return
+    channelSyncing = true
+    root.channelNote = ""
+    channelProcess.running = true
+  }
+
+  function channelStateText() {
+    var c = probe.channel
+    if (!c) return "channel unread — the probe has not carried it yet"
+    if (!c.present)
+      return "absent — " + (c.reason || "no channel.md in this tree")
+    var line = "channel: " + String(c.state || "unknown")
+    if (c.lastWitnessId)
+      line += " · last instruction " + String(c.lastWitnessId)
+        + (c.unanswered && c.unanswered.length
+           ? " (unanswered)" : " (answered)")
+    if (c.unpushedResponse)
+      line += " · a TESSERA reply is written locally, not yet pushed"
+    var s = c.lastSync
+    if (s && s.push)
+      line += " · last sync push: " + String(s.push.grade || "?")
+        + (s.push.reason ? " — " + String(s.push.reason) : "")
+    return line
   }
 
   function restartShell() {
@@ -549,6 +578,36 @@ Item {
         }
         root.lastVerdict = verdict !== "" ? verdict
           : "the update ended without a verdict — see the plugin state log"
+        probe.refresh()
+      }
+    }
+  }
+
+  Process {
+    id: channelProcess
+    running: false
+    command: [root.channelPath, "sync"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.channelSyncing = false
+        try {
+          var parsed = JSON.parse(String(text || ""))
+          var push = (parsed.push || {}).grade || "?"
+          root.channelNote = "channel sync — state "
+            + String(parsed.state || "unknown")
+            + " · push " + String(push)
+            + ((parsed.pull && parsed.pull.landed
+                && parsed.pull.landed.length)
+               ? " · landed "
+                 + parsed.pull.landed.join(", ")
+               : "")
+            + (push === "PUSH-BLOCKED"
+               ? " · " + String((parsed.push || {}).reason || "")
+               : "")
+        } catch (e) {
+          root.channelNote = "channel sync returned no readable result"
+        }
         probe.refresh()
       }
     }
@@ -1394,6 +1453,43 @@ Item {
                     + "advisory, and a lagging fetch is noted, never a veto. "
                     + "A build ahead of the published one is a fact, never an "
                     + "update offer."
+                  color: Qt.darker(Color.foreground, 1.5)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  Layout.fillWidth: true
+                  text: root.channelStateText()
+                  color: Color.foreground
+                  font.pixelSize: Style.font.body
+                  wrapMode: Text.Wrap
+                }
+                RowLayout {
+                  spacing: Style.space(6)
+
+                  Button {
+                    text: root.channelSyncing
+                      ? "Syncing…" : "Sync channel"
+                    enabled: !root.channelSyncing
+                    onClicked: root.syncChannel()
+                  }
+                  Text {
+                    Layout.fillWidth: true
+                    visible: !!root.channelNote
+                    text: root.channelNote
+                    color: Qt.darker(Color.foreground, 1.3)
+                    font.pixelSize: Style.font.caption
+                    wrapMode: Text.Wrap
+                  }
+                }
+                Text {
+                  Layout.fillWidth: true
+                  text: "The Witness channel (channel.md, in this plugin's "
+                    + "repo): the Update press and this button are its only "
+                    + "transport — sync pushes the box agent's replies home "
+                    + "and pulls Witness's next instruction in. No daemons, "
+                    + "no polling; a push the box cannot make grades "
+                    + "PUSH-BLOCKED and the reply stays in the local file."
                   color: Qt.darker(Color.foreground, 1.5)
                   font.pixelSize: Style.font.caption
                   wrapMode: Text.Wrap

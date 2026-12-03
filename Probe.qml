@@ -88,6 +88,8 @@ Item {
     ? status.lastRun : null
   readonly property var update: status && status.update
     ? status.update : null
+  readonly property var channel: status && status.channel
+    ? status.channel : null
   readonly property var footprint: status && status.footprint
     ? status.footprint : null
   readonly property var records: status && status.records

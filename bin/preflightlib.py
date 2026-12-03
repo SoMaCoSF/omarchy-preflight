@@ -2704,6 +2704,14 @@ def build_status():
     own_manifest = read_json_file(os.path.join(plugin_dir(),
                                                "manifest.json")) or {}
     mem = mem_add_path()
+    # The Witness channel's local standing (SOM-DOC-11064):
+    # local reads only — the probe never cranks the loop.
+    try:
+        import channellib
+        channel = channellib.status()
+    except Exception as exc:
+        channel = {"present": False, "state": "unknown",
+                   "reason": "channel status unread — %s" % exc}
     return {
         "plugin": {
             "id": PLUGIN_ID,
@@ -2724,6 +2732,7 @@ def build_status():
         "checkSections": sections,
         "lastRun": last_run,
         "update": update,
+        "channel": channel,
         "footprint": footprint(),
         "records": {
             "runs": len(runs),

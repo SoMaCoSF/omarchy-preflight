@@ -1290,3 +1290,110 @@ act — WITNESS's act, not this build's.
   probes were not read for an HTTP contract in this
   build, and this change does not reach beyond the
   serve row it was diagnosed on.
+
+## v0.4.2 — the Witness channel: the update loop (SOM-DOC-11064, 2026-12-03)
+
+The founder's design, in his words: "create a .md that gets
+checked from the preflight update section and it will grab
+the .md instruction from you into the conversation box and
+issued to the tessera host agent to start setting up
+properly — and it will write to the md its responses and i
+hit update and it issues his message to you then when i
+update it will pull your instruction back into the
+conversation again loop." A human-cranked mailbox between
+Witness and the on-box Tessera host agent: the .md is the
+channel, the preflight Update press is the transport AND
+the consent gate. No daemons, no polling.
+
+**The file.** `channel.md` at this repo's root, seeded with
+W-001 (a bootstrap: the host agent reports installed fleet
+versions, the preflight verdict counts from its last run,
+the Tessera serve state, and anything it judges mis-set-up,
+in its own words — then awaits W-002). The file is
+self-describing: its header states the discipline — turns
+as `## WITNESS W-NNN <iso>` answered under
+`## TESSERA W-NNN <iso>`, one live instruction at a time,
+history append-only, a turn never edited after the other
+side has read it. Instructions are Witness-authored
+because repo write access is the authentication; the loop
+carries instructions and reports and widens no gate — a
+box-changing act still rides the operator's own buttons
+and taps.
+
+**This side** (`bin/channellib.py`, `bin/preflight-channel
+status|sync`):
+
+- *status* — local reads only: the state word
+  (awaiting-agent / awaiting-witness / empty / absent),
+  the last instruction and answer ids, the unanswered ids,
+  and an unpushed-response flag graded against the sync
+  clone's origin ref (what the last fetch saw of the
+  remote — a committed-but-unpushed answer reads unpushed,
+  as it should). `build_status` carries the block as
+  `channel`; the State tab's Update section renders the
+  channel row (state word + last id + the flag + the last
+  sync's push grade) beside a **Sync channel** button.
+- *sync* — one crank, in the founder's leg order:
+  (a) **push** — turns the local file carries that the
+  repo does not (the agent's TESSERA answers) are staged
+  into the state dir's sync clone by whole-turn union
+  append (never a copy over remote turns, never an edit),
+  committed, and pushed with the box's configured git
+  credentials as-is. A push the box cannot make grades
+  **PUSH-BLOCKED** with the git reason; the response stays
+  in the local file and is never claimed sent. Commits use
+  the repo's configured identity, or a stated local
+  fallback naming the box agent — never the operator's
+  name. (b) **pull** — the clone refreshes and its turns
+  land in the local file: verbatim when nothing local is
+  unpushed, union-append when a blocked push leaves the
+  local file ahead, so neither side's turn is ever lost.
+  (c) **report** — the standing persists to the state
+  dir's `channel-state.json` and prints as one JSON line.
+  When an unanswered instruction stands in the local
+  file, sync hands it to the conversation panel's channel
+  verb (override → sibling tree → PATH; absence stated,
+  never fatal) and re-reads the file before stating the
+  standing, so the report never lags a crank behind an
+  answer the hand-off just wrote.
+- `bin/preflight-update` cranks the channel once before
+  its check (a step line in its output; the channel's
+  grades never block or fail the update's verdict) — so
+  the Update press turns the loop even when the plugin
+  itself is already current.
+
+**Tests** (`tests/test_channel.py`, 9): the parser and
+state words; the status verb (present, absent,
+unpushed-after-a-local-answer); and the sync legs against
+a scratch bare remote — a pull landing W-002, a push
+carrying TESSERA W-001 home (verified in a fresh clone of
+the remote), the union case (a local answer and a new
+remote instruction in one crank — neither turn lost), and
+PUSH-BLOCKED (the sync clone's push target broken while
+pulls still work: the grade names it, the remote does not
+carry the turn, the local file keeps it, and status still
+reads it unpushed). The full round with the conversation
+side is proven in that tree's round-trip test and in a
+scripted run on this VM (below). Tree suites on the final
+bytes: 69/69 (60 main + 9 channel).
+
+### Honest remainders
+
+- QML rendering of the channel row is UNVERIFIED until
+  the box, the fleet's standing grade; the row is data
+  from the probe and a button on the fleet's existing
+  Process pattern.
+- One edge, named: if a push is PUSH-BLOCKED and the
+  operator then applies a plugin update in the same
+  sitting, the install step replaces the tree from the
+  repo clone and the tree copy of channel.md loses the
+  unpushed turn until the push succeeds — the turn itself
+  is NOT lost: it sits committed in the sync clone, the
+  next sync pushes from there, and a later pull lands it
+  back in the tree copy.
+- The sync clone's first `clone_or_pull` can fail a crank
+  whose clone is ahead with a blocked push AND behind a
+  moved remote (a diverged pull): the crank grades
+  PUSH-BLOCKED with the pull error on the record rather
+  than forcing anything. Untangling a diverged channel is
+  a human's git act, deliberately.

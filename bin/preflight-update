@@ -27,6 +27,14 @@ SOM-DOC-11027). Named steps:
             files. Loading the new QML takes a shell restart;
             the verdict names it (the manager's shape).
 
+Before the check, the apply also cranks the Witness channel
+once (SOM-DOC-11064): bin/preflight-channel sync pushes the
+box agent's TESSERA turns home and pulls Witness's next
+instruction into channel.md. The press is the transport and
+the consent gate; the channel step is best-effort — its
+grades print as a step line and it never blocks or fails
+the update's own verdict.
+
 Progress lines on stdout, then exactly one final verdict line.
 Every verdict — landed, already current, or refused — is also
 appended to the state dir's verdicts.jsonl, which the State
@@ -40,6 +48,7 @@ import datetime
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 
@@ -47,6 +56,34 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import updatelib as lib  # noqa: E402
 
 PID = lib.PLUGIN_ID
+
+
+def channel_sync_line():
+    """One crank of the Witness channel (SOM-DOC-11064),
+    best-effort: returns a step line for the apply's output.
+    The channel's own grades ride the line; a channel failure
+    is a fact on the record, never an update failure."""
+    verb = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "preflight-channel")
+    try:
+        out = subprocess.run([verb, "sync"], capture_output=True,
+                             text=True, timeout=1200)
+        data = json.loads((out.stdout or "").strip().splitlines()[-1]
+                          if (out.stdout or "").strip() else "")
+        push = (data.get("push") or {}).get("grade")
+        landed = (data.get("pull") or {}).get("landed") or []
+        line = "channel: state %s" % data.get("state")
+        if data.get("lastWitnessId"):
+            line += ", last %s" % data["lastWitnessId"]
+        line += ", push %s" % push
+        if landed:
+            line += ", landed %s" % ", ".join(landed)
+        if push == "PUSH-BLOCKED":
+            line += " (%s)" % ((data.get("push") or {})
+                               .get("reason") or "reason unstated")
+        return line
+    except Exception as exc:
+        return "channel: sync did not run (%s)" % exc
 
 
 def append_verdict(line):
@@ -96,6 +133,7 @@ def main(argv):
         fh.write(str(os.getpid()))
 
     try:
+        say(channel_sync_line())
         check = lib.compute_check()
         state = check["state"]
         component = check["components"][0]
