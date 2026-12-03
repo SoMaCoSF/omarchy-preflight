@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+# Ghost Catalog: SOM-DOC-11056 | somacomarchy.preflight | SoMaCoSF
+"""The preflight surface's context adapter (chat contract
+SOM-DOC-11018 §2): the separable piece the conversation seam
+calls when a turn is routed to this surface. It emits ONE
+context block from a closed emission list — `panel-state`,
+this panel's standing — and nothing else crosses: no check
+details beyond the last run's tallies, no box facts, no file
+contents. The shape mirrors bin/conversation-context's return
+so the seam composes both the same way.
+
+Usage: preflight-context [--surface preflight] [-- <prompt>]
+Prints one JSON object.
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+EMISSIONS = ["panel-state"]
+
+
+def standing_line():
+    """The panel's standing, from its own probe — the same
+    bytes its panel renders."""
+    probe = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "preflight-probe")
+    try:
+        proc = subprocess.run([probe], capture_output=True,
+                              text=True, timeout=30)
+        status = json.loads(proc.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None, "the preflight probe did not answer"
+    last = status.get("lastRun")
+    manifest = status.get("manifestInfo") or {}
+    if not last:
+        return ("Preflight (the box checker): no run recorded "
+                "yet on this box. Manifest source: %s."
+                % (manifest.get("source") or "unknown")), None
+    counts = last.get("counts") or {}
+    parts = ", ".join("%s %s" % (counts[k], k)
+                      for k in sorted(counts))
+    return ("Preflight (the box checker): last run %s — %s "
+            "(at %s). Manifest source: %s."
+            % (last.get("verdict") or "ungraded", parts,
+               last.get("at") or "time not recorded",
+               manifest.get("source") or "unknown")), None
+
+
+def main(argv):
+    block, note = standing_line()
+    notes = {}
+    if note:
+        notes["panel-state"] = note
+    print(json.dumps({
+        "surface": "preflight",
+        "block": block,
+        "emissions": EMISSIONS if block else [],
+        "history": [],
+        "machineLine": None,
+        "context": {},
+        "notes": notes,
+        "truncated": None,
+    }))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

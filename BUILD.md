@@ -561,3 +561,33 @@ shipping anything), so this build takes the number.
   on top under the caption.
 - `dist/preflight-panel.zip` still carries v0.1.0 bytes
   as a build artifact.
+
+## v0.2.3 — container migration + chat registration (SOM-DOC-11056, 2026-12-02)
+
+By ADDITION only — the standalone panel is byte-unchanged.
+
+- `chat-surface.json` (new): preflight registers as a chat
+  surface (SOM-DOC-11018 §1) with adapter
+  `bin/preflight-context` and a `container` section
+  (SOM-DOC-11054 §3): content component `Content.qml`;
+  capabilities [detach, duplicate, artifacts] (the CT13
+  closed set — preflight declares no capture and no chat of
+  its own); artifact declarations (runs.jsonl, last-run.json,
+  verdicts.jsonl from this surface's state dir); keys
+  (Ctrl+R run — implemented by the contained component;
+  Esc close — the standalone panel's own).
+- `bin/preflight-context` (new): the adapter verb. Emits one
+  context block from a closed list (`panel-state`): the last
+  run's verdict and tallies and the manifest source, in the
+  conversation-context return shape. Nothing else crosses.
+- `Content.qml` (new): the loadable component the container
+  instantiates — gloss, the instance line from
+  `containerContext`, last-run verdict/tallies, the floated
+  remedy rows, and a Run act through bin/preflight-run (the
+  persisted selection; CT31 — acts stay the surface's own
+  verbs). The five-tab machinery stays in the standalone
+  panel in v1; remedies are tapped there.
+- manifest version 0.2.2 → 0.2.3; the update suite's repo
+  fixture pin moved with it. Suite: 30/30 green on the
+  migrated bytes (the 0.2.2 baseline, kept whole). QML
+  rendering of Content.qml is UNVERIFIED until the box.
