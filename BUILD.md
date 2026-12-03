@@ -1673,3 +1673,235 @@ Fresh-clone proof on the pushed head: 98/98 green
 (89 preflight + 9 channel). The fleet index row
 (somacomarchy-plugins) moves to 0.4.4 in the same
 act — WITNESS's act, not this build's.
+
+## v0.4.5 — the active log; the surface-critical heal gate (2026-12-03)
+
+Two builds land together under this version. The first
+is the streamed-remedies follow-on (the Log tab, the
+verbs' `--stream` mode, direct argv for the non-sudo
+class, the terminal route stated for the sudo class);
+its record is the README's "The active log (v0.4.5)"
+section and the Panel.qml / preflight-remedy /
+preflight-heal diffs. This section records the second:
+the heal-closes-the-panel defect and its gate.
+
+### The defect (founder box evidence, 2026-12-03 ~04:29 PT)
+
+"i click heal and it closes." The founder pressed Heal
+(the Heal-all button showed "Healing...", so the act
+fired) and the panel surface — hosted in the container —
+vanished. The mechanism, traced end to end in the
+shipped bytes and reproduced at the computation layer
+before the fix:
+
+1. `heal_plan` computed an update offer for ANY stale
+   fleet row — including `somacomarchy.preflight`
+   itself. There was no self-exclusion anywhere: not in
+   heal_plan, not in bin/preflight-heal, not in
+   Panel.qml. On the founder's box the index had just
+   moved to preflight 0.4.4 while his installed panel
+   was 0.4.3, so his own `:update` row (state
+   `available`) carried the offer, and Heal-all — which
+   snapshots every row carrying a healAction — attempted
+   it.
+2. The act is the plugin's own update verb
+   (`_update_act` resolves `bin/preflight-update`), and
+   that verb, in order: snapshots the installed tree,
+   `shutil.rmtree`s it — the very tree the running
+   Panel.qml was loaded from — copies the new tree in,
+   runs `omarchy-shell shell rescanPlugins`, then
+   `omarchy plugin enable somacomarchy.preflight`.
+3. The rescan makes the shell reload the plugin (the
+   journal line the forma defect produced: "Local
+   plugin changed, reloading: <id>"). The reload
+   destroys the container-hosted surface and does not
+   re-summon it; the heal Process belonged to the
+   destroyed Panel.qml, so the heal's own result display
+   died with it. The heal itself completes (it patches
+   last-run.json from its own process) — the operator
+   just never sees it land.
+
+Ranked alternatives, from the code: another plugin's
+update or enable rescans/reloads only that plugin and
+cannot destroy this surface; the QML Process lifecycle
+has no scene-teardown path; no host contract closes a
+surface on a child spawn. The container's update route
+is the same mechanism one level up — it did not fire
+that night (the container was current), but a
+container-hosted panel pressing it would close
+identically, so the gate covers it too.
+
+Box-side conviction, for the record: the shell journal
+at the close would carry "Local plugin changed,
+reloading: somacomarchy.preflight", and the heal would
+be recorded in the preflight state dir's remedies.jsonl
+under the id `fleet-plugins:somacomarchy.preflight:update`.
+The rig cannot reproduce the shell's reload semantics;
+the mechanism is proven in code instead — the pre-fix
+`heal_plan` returns the self-update offer for all three
+own-plugin row shapes (asserted in the regression
+test's fixture, and demonstrated live against the
+pre-fix lib during the audit).
+
+### The fix (the gate)
+
+A heal act must never close the surface that pressed
+it. The gate lives where the boundary already lives —
+`heal_plan` / `heal_block` in bin/preflightlib.py, the
+single computation the panel, the TUI, the heal verb
+and heal-all all read — so no Panel.qml change was
+needed (the v0.4.4 healBlocked rendering is generic):
+
+- `heal_plan` returns no offer for any fleet row of
+  PLUGIN_ID itself, and `update_offer` returns none
+  for CONTAINER_ID. Other plugins' heals are
+  unchanged; the container's install and plain-enable
+  routes (which cannot fire while it hosts the panel)
+  stay offered.
+- `_surface_critical_block` names the gate on the row:
+  own-plugin rows carry `healBlocked`
+  {blockedBy: "self-reload"} pointing at the State
+  tab's Update button; the container's update route
+  carries {blockedBy: "host-reload"} pointing at the
+  container's own surface or the CLI. The block is
+  scoped to exactly the states that would otherwise
+  carry an offer; a satisfied row is never blocked.
+- bin/preflight-heal checks the block BEFORE its
+  already-satisfied branch, so a PASS-with-drift gated
+  row refuses "not-healable" naming the gate (rc 2)
+  instead of the misleading "already satisfied".
+- Heal-all attempts only healAction rows, so gated
+  rows are excluded by construction.
+
+Two pre-existing tests asserted the retired behavior
+and were rewritten to the gated contract:
+`test_stale_container_heals_to_current` (now
+`test_stale_container_is_gated_not_healed` — same
+founder-named fixture box; grading unchanged, offer
+gone, verb refuses by name, nothing installed, nothing
+recorded) and the heal-all boundary test (the container
+row leaves the offered/attempted/healed sets and keeps
+its gate in the saved run). New
+TestSurfaceCriticalHealGate (7 tests) pins the gate's
+shape, its scoping, and the heal-all exclusion.
+
+
+## v0.4.5 — streamed remedies and heals, the active Log tab
+(Founder order 2026-12-03 ~04:28 PT: the giant red
+install buttons all failed and there was no log to see
+why. Diagnosis carried from the v0.4.4 build: ten seed
+remedyActions were argv headed by `xdg-terminal-exec`;
+the remedy verb returned on terminal SPAWN, not
+completion, so remedies re-graded before anything
+installed and failures never reached the panel;
+Panel.qml collected act output with StdioCollector
+waitForEnd — no streaming, no log surface.)
+
+- **Streaming shape.** `preflightlib.run_action_stream`
+  runs the act with two reader threads and emits every
+  stdout/stderr line the moment it arrives, returning
+  the same result shape as `run_action` (a verb that
+  cannot start emits its failure as a stderr line and
+  exits null). `bin/preflight-remedy --stream` and
+  `bin/preflight-heal --stream` print NDJSON: a
+  `start` event (id, label, route, argv), one `line`
+  event per act line (plus `note` events for the
+  terminal-route statements), a `result` event per
+  heal under `--all-platform`, and the plain result
+  object last, additive `"route"` + `"streamed": true`.
+  Plain (non-stream) output is unchanged apart from the
+  additive `route` field. The panel invokes the verbs
+  with `--stream` and reads them with SplitParser: the
+  press switches to the new **Log tab** (sixth tab),
+  the running act's title and live output ride at the
+  top, the panel's run/update lines accumulate behind
+  it, and one receipt line lands per act as it
+  completes or fails. Busy buttons name the act
+  ("Running: <label>…", "Healing: <label>…"). A remedy
+  or heal pressed while any act runs is **refused in
+  the log** ("refused: … — not queued"), never queued.
+- **Per-class routing.** `preflightlib.action_route`
+  names the class from the argv head: headed by
+  `xdg-terminal-exec` = terminal, anything else =
+  direct. Direct acts execute through the panel's own
+  machinery with no terminal anywhere. The Chrome row's
+  remedy is the first of them: its verb is now the bare
+  `npx -y @puppeteer/browsers install chrome@157.0.8103.78`
+  argv (it never needed a TTY), with the note rewritten
+  to say so. The sudo class — the nine pacman items
+  (git, the SQLite module and CLI, jq, node, flock,
+  ffmpeg, Blender, the capture route) — keeps its
+  terminal route for the sudo prompt, stated honestly:
+  the log shows the spawn and says completion is
+  verified by the re-grade, the row note says the same,
+  and a terminal spawn that itself fails is named in
+  the log and on the row ("the terminal spawn itself
+  failed (launcher exit N)"). The re-grade happens on
+  process **exit**, never on spawn; a failed act leaves
+  its row MISSING with the failure stated.
+  (checks.json remedyActions are stripped before the
+  seed digest hash — REMEDY_IDS and the seed digest are
+  unchanged by the verb swap.)
+- **Fixture evidence** (tests/test_preflight.py,
+  TestStreamedActs, 8 tests). A stub remedy streaming
+  two stdout lines and one stderr line around a 1.6 s
+  sleep: the test reads the NDJSON **while the verb is
+  still running** — line-one is asserted present with
+  `proc.poll() is None` (the mid-run assertion), then
+  the full line order, the exit code, and the
+  MISSING → PASS flip. A failing remedy (exit 3) lands
+  its error line in the stream, the row stays MISSING,
+  and the persisted remedies.jsonl record carries the
+  exit. A terminal-route remedy states its route,
+  shows the spawn, and grades honestly MISSING after;
+  a spawn failure (the stub launcher exits 1) is named
+  in the stream and the result's action error. The
+  Chrome-class remedy runs with a PATH containing **no
+  terminal binary at all** and flips. A heal streams
+  the same way (start event, mid-run line, healed
+  result, last-run patched). A seed test pins the
+  routing: exactly the nine sudo ids stay terminal, the
+  Chrome verb is the exact npx argv, every other seed
+  remedy is direct. A panel test pins the wiring:
+  SplitParser on all three act processes, no
+  waitForEnd, the double-press refusal text, and the
+  QML load gate stays green on the edited Panel.qml.
+- **Also in this version:** the surface-critical heal
+  gate landed in this tree ahead of the version bump —
+  Preflight's own rows and the hosting container's rows
+  never heal from this panel (`healBlocked`
+  self-reload / host-reload, with the CLI named as the
+  route), proven by TestSurfaceCriticalHealGate.
+
+Suite: 114/114 in tree (104 preflight + 9 channel +
+1 QML load gate). Fresh-clone proof on the pushed head
+follows in the ship receipt below.
+
+## QML load gate (fleet law, 2026-12-03)
+
+- **The gate.** Founder order, 2026-12-03 ~04:28 PT:
+  every panel ships with a load gate, after
+  somacomarchy.forma's panel failed to launch on the
+  founder's box for a type-mismatched QML initializer no
+  structural test could see (forma 0.4.3 proved the
+  pattern). `tests/qml_load_gate.py` loads Panel.qml,
+  Service.qml and Content.qml under a real Qt6 runtime
+  — the fleet qml-rig's venv, stubs and registered
+  types, the surfaces' own processes running against a
+  fixture HOME — captures every Qt warning, and fails
+  on any invalid-assignment warning or any surface that
+  errors or fails to create.
+  `tests/test_preflight_qml_gate.py` drives it from the
+  suite (stated skip when no rig is reachable, the
+  fleet discipline).
+- **Result.** Run against this tree's current bytes
+  (the v0.4.4+ in-flight build): PASS — all three
+  surfaces created, zero component errors, zero
+  invalid assignments, no warnings beyond the rig
+  stub's own notices. No defect found; no QML changed.
+  The gate files ride this tree's next ship; the
+  version that carries them is that build's to name.
+- **Grades, honestly.** The gate proves the surfaces
+  INSTANTIATE under a real Qt runtime; layout, look
+  and feel on the device remain the founder's box
+  grade, as every wave before.

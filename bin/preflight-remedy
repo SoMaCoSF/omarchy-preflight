@@ -32,6 +32,26 @@ execution path:
   a failure. Executions also append to this panel's own state
   log (remedies.jsonl + a verdict line).
 
+--stream (v0.4.5) is the panel's mode: the same flow, but
+the act's stdout/stderr are emitted as they happen, one
+JSON object per line — {"streamEvent": "start", id, label,
+route, argv} first, then {"streamEvent": "line", stream,
+line} per output line and {"streamEvent": "note", line}
+for the verb's own statements (the terminal route's
+honesty lines ride as notes), and the result object —
+the same shape as the plain mode's, plus "route" and
+"streamed": true — as the final line. The panel's Log tab
+is the consumer; the graded result is unchanged. A
+terminal-mediated act (argv headed by xdg-terminal-exec,
+the sudo class) states its route in the start event and
+in a note: the launcher returns when the terminal opens,
+the install continues there, and the re-grade below is
+the box as it stands at that moment — completion is
+verified by re-grading, never assumed. A spawn that
+itself fails (the launcher exits non-zero or cannot
+start) is named in a note and in the result's action
+exit, and the row keeps its miss.
+
 Risk classes ride the chat contract's grammar (SOM-DOC-11018):
 "act" remedies run bounded fleet verbs (a serve start, a
 fetch, a directory creation); "sensitive" remedies are the
@@ -56,12 +76,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import preflightlib as lib  # noqa: E402
 
 
+def emit_event(obj):
+    print(json.dumps(obj), flush=True)
+
+
 def main(argv):
-    args = [a for a in argv[1:] if a != "--force"]
+    args = [a for a in argv[1:]
+            if a not in ("--force", "--stream")]
     force = "--force" in argv
+    stream = "--stream" in argv
     if len(args) != 1:
         print(json.dumps({"error": "usage: preflight-remedy "
-                                   "<check-id> [--force]"}))
+                                   "<check-id> [--force] "
+                                   "[--stream]"}))
         return 2
     check_id = args[0]
     try:
@@ -101,7 +128,48 @@ def main(argv):
         return 3
 
     argv_expanded = lib.expand_argv(action["verb"])
-    outcome = lib.run_action(argv_expanded)
+    route = lib.action_route(argv_expanded)
+    if stream:
+        emit_event({"streamEvent": "start", "id": check_id,
+                    "label": action.get("label", ""),
+                    "route": route, "argv": argv_expanded})
+        if route == "terminal":
+            emit_event({
+                "streamEvent": "note",
+                "line": "terminal-mediated (sudo): the panel "
+                        "opens the system terminal running "
+                        "the install; complete the sudo "
+                        "prompt there. This process returns "
+                        "when the terminal opens, not when "
+                        "the install finishes — completion "
+                        "is verified by the re-grade, "
+                        "never assumed."})
+        outcome = lib.run_action_stream(
+            argv_expanded,
+            lambda s, line: emit_event(
+                {"streamEvent": "line", "stream": s,
+                 "line": line}))
+        if route == "terminal":
+            if outcome["exit"] is None \
+                    or outcome["exit"] != 0:
+                emit_event({
+                    "streamEvent": "note",
+                    "line": "the terminal spawn itself "
+                            "failed (launcher exit %s) — "
+                            "nothing was installed; the "
+                            "row keeps its miss"
+                            % outcome["exit"]})
+            else:
+                emit_event({
+                    "streamEvent": "note",
+                    "line": "terminal spawned. The install "
+                            "continues in the terminal; "
+                            "the grade that follows is the "
+                            "box right now. Finish in the "
+                            "terminal, then Run checks — "
+                            "that re-grade is the verdict."})
+    else:
+        outcome = lib.run_action(argv_expanded)
 
     after_rows = lib.run_one(item)
     after = after_rows[0]["grade"] if after_rows else "UNKNOWN"
@@ -114,6 +182,7 @@ def main(argv):
             "label": action.get("label", ""),
             "risk": action.get("risk", ""),
             "verb": action["verb"],
+            "route": route,
         },
         "before": before,
         "actionExit": outcome["exit"],
@@ -122,7 +191,7 @@ def main(argv):
     mem_receipt = lib.write_remedy_receipt(record)
     lib.persist_remedy(record)
 
-    print(json.dumps({
+    result = {
         "tool": "omarchy-preflight",
         "plugin": lib.PLUGIN_ID,
         "kind": "remedy",
@@ -134,6 +203,7 @@ def main(argv):
             "verb": action["verb"],
             "argv": argv_expanded,
         },
+        "route": route,
         "before": before,
         "beforeDetail": before_detail,
         "actionExit": outcome["exit"],
@@ -146,7 +216,12 @@ def main(argv):
         "forced": force,
         "memReceipt": mem_receipt,
         "ts": record["ts"],
-    }, indent=1))
+    }
+    if stream:
+        result["streamed"] = True
+        emit_event(result)
+    else:
+        print(json.dumps(result, indent=1))
     return 0 if outcome["exit"] == 0 else 1
 
 

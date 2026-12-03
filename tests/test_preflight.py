@@ -123,6 +123,17 @@ Coverage:
     silent chain. Parity with the skill checker is
     asserted modulo both forma rows (the skill has no
     probe to grade them from).
+  - surface-critical heal gate (v0.4.5): a heal never
+    acts on Preflight's own plugin or on the container
+    hosting the panel — before the gate, heal_plan
+    offered preflight-update itself for its own stale
+    rows, and the verb's tree replacement + rescan
+    closed the running panel mid-heal (founder box
+    evidence, 2026-12-03 ~04:29 PT). Those rows carry
+    healBlocked (self-reload / host-reload) naming the
+    gate and the alternative route; heal-all, which
+    snapshots only healAction rows, never attempts
+    them; other plugins' update heals are unchanged.
   - fleet-derived coverage (v0.3.0): the fleet rows are
     GENERATED from the index on the box — per installed
     plugin, aspect rows for registration (installed vs
@@ -144,6 +155,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import shutil
 import socket
 import subprocess
@@ -2127,47 +2139,45 @@ class TestHeal(unittest.TestCase):
             "plugins": [{"id": self.PID_F}],
             "disabledPlugins": []})
 
-    def test_stale_container_heals_to_current(self):
+    def test_stale_container_is_gated_not_healed(self):
+        # v0.4.5: this fixture is the founder's named case
+        # — and on the box the panel is hosted IN this
+        # container, so its update (tree replacement +
+        # rescan + re-enable) closes the pressing surface
+        # mid-heal. The row now grades exactly as before
+        # but carries the host-reload gate instead of an
+        # offer, and the heal verb refuses it by name;
+        # the container updates from its own surface or
+        # the CLI. (Before the gate this test asserted
+        # the heal-to-current — the behavior the founder's
+        # 2026-12-03 "i click heal and it closes" report
+        # retired.)
         self.container_box()
         data = self.run_preflight()
         row = self.row(data, "fleet-plugins:%s" % self.PID_C)
         # Enabled (bar.layout) but stale: PASS-with-drift,
-        # state enabled-drift, and the heal offer names the
-        # container's own update verb.
+        # state enabled-drift — the grading is unchanged.
         self.assertEqual(row["grade"], "PASS")
         self.assertEqual(row["state"], "enabled-drift")
         self.assertIn("0.1.0", row["detail"])
-        self.assertEqual(
-            row["healAction"]["verb"],
-            [os.path.join(self.plugins, self.PID_C, "bin",
-                          "container-update")])
+        self.assertNotIn("healAction", row)
+        self.assertEqual(row["healBlocked"]["blockedBy"],
+                         "host-reload")
+        self.assertIn("hosts this panel",
+                      row["healBlocked"]["reason"])
         rc, out = self.heal("fleet-plugins:%s" % self.PID_C)
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(out["before"], "PASS")
-        self.assertEqual(out["after"], "PASS")
-        self.assertTrue(out["healed"])
-        self.assertTrue(out["runPatched"])
-        self.assertIn("absent", out["memReceipt"])
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(out["refusal"], "not-healable")
+        self.assertIn("hosts this panel", out["error"])
+        # No act ran: the installed container is still at
+        # 0.1.0 and no heal was recorded anywhere.
+        manifest = json.load(open(os.path.join(
+            self.plugins, self.PID_C, "manifest.json")))
+        self.assertEqual(manifest["version"], "0.1.0")
         saved = self.last_run()
-        healed = self.row(saved, "fleet-plugins:%s"
-                          % self.PID_C)
-        self.assertEqual(healed["grade"], "PASS")
-        self.assertIn("0.2.0", healed["detail"])
-        self.assertIn("healed", healed)
-        self.assertFalse(healed["healed"]["failed"])
-        self.assertEqual(len(saved["heals"]), 1)
-        self.assertEqual(saved["heals"][0]["id"],
-                         "fleet-plugins:%s" % self.PID_C)
-        lines = open(os.path.join(
-            self.state, "remedies.jsonl")).read().strip() \
-            .splitlines()
-        records = [json.loads(l) for l in lines]
-        self.assertTrue(any("heal" in r for r in records))
-        # One attempt per row per run: a second heal of the
-        # now-current row refuses as already satisfied.
-        rc, out = self.heal("fleet-plugins:%s" % self.PID_C)
-        self.assertEqual(rc, 3)
-        self.assertEqual(out["refusal"], "already-satisfied")
+        self.assertEqual(saved.get("heals", []), [])
+        self.assertFalse(os.path.exists(os.path.join(
+            self.state, "remedies.jsonl")))
 
     def test_not_enabled_plugin_enables_and_flips(self):
         self.write_index([
@@ -2315,20 +2325,26 @@ class TestHeal(unittest.TestCase):
             [os.path.join(BIN, "preflight-rustup")])
         offered = {rid for rid, r in by_id.items()
                    if r.get("healAction")}
+        # v0.4.5: the container row is NOT offered — the
+        # host-reload gate (the panel is hosted in the
+        # container; its update would close the pressing
+        # surface) — it carries healBlocked instead, and
+        # heal-all never attempts it.
         self.assertEqual(offered, {
-            "fleet-plugins:%s" % self.PID_C,
             "aliases-block:.bashrc", "cli-binaries",
             "rust-toolchain"})
+        self.assertEqual(
+            by_id["fleet-plugins:%s" % self.PID_C]
+            ["healBlocked"]["blockedBy"], "host-reload")
         rc, out = self.heal("--all-platform")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(out["attempted"], 4)
-        # Three rows act and heal. The fourth (cli-binaries)
+        self.assertEqual(out["attempted"], 3)
+        # Two rows act and heal. The third (cli-binaries)
         # is fixed as a side effect of the aliases heal —
         # both rows share the one installer — so its own
         # attempt meets a fresh PASS and records
         # skipped-satisfied: one attempt, never re-acted on.
         self.assertEqual(set(out["healed"]), {
-            "fleet-plugins:%s" % self.PID_C,
             "aliases-block:.bashrc", "rust-toolchain"})
         skipped = {r["id"] for r in out["results"]
                    if r.get("skipped")}
@@ -2337,10 +2353,16 @@ class TestHeal(unittest.TestCase):
                           if r["id"] == "cli-binaries")
         self.assertEqual(cli_result["before"], "PASS")
         saved = self.last_run()
-        self.assertEqual(len(saved["heals"]), 3)
+        self.assertEqual(len(saved["heals"]), 2)
         healed_rows = {r["id"]: r for r in saved["items"]}
-        self.assertIn("0.2.0", healed_rows[
+        # The gated container row was never attempted: it
+        # still names the installed 0.1.0 and keeps its
+        # gate in the saved run.
+        self.assertIn("0.1.0", healed_rows[
             "fleet-plugins:%s" % self.PID_C]["detail"])
+        self.assertEqual(healed_rows[
+            "fleet-plugins:%s" % self.PID_C]
+            ["healBlocked"]["blockedBy"], "host-reload")
         self.assertEqual(healed_rows["aliases-block:.bashrc"]
                          ["grade"], "PASS")
         # The skipped row's fresh grade is patched into the
@@ -2981,6 +3003,169 @@ class TestFormaRequirements(unittest.TestCase):
                       json.dumps(saved["items"][0]))
 
 
+class TestSurfaceCriticalHealGate(unittest.TestCase):
+    """v0.4.5 — the surface-critical heal gate (founder
+    box evidence, 2026-12-03 ~04:29 PT: "i click heal
+    and it closes"). Before the gate, heal_plan offered
+    preflight's OWN update verb as the heal for its own
+    stale rows: the verb removes the installed tree,
+    rescans and re-enables the plugin, and the shell's
+    reload destroys the running panel mid-heal — the
+    Heal press showed "Healing...", then the surface
+    was gone. The gate lives in heal_plan /
+    heal_block, the single computation every consumer
+    (panel, TUI, heal verb, heal-all) reads: own-plugin
+    rows and the container's update route carry a
+    healBlocked naming the gate and the alternative
+    route instead of an offer, and heal-all — which
+    snapshots only healAction rows — never attempts
+    them. Other plugins' updates heal as before."""
+
+    SELF = "somacomarchy.preflight"
+    HOST = "somacomarchy.container"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="preflight-gate-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.plugins = os.path.join(self.tmp, "plugins")
+        # A fake installed tree: each plugin's own update
+        # verb present and executable, so _update_act
+        # resolves it exactly as it would on the box.
+        for pid, verb in (
+                (self.SELF, "preflight-update"),
+                (self.HOST, "container-update"),
+                ("somacomarchy.manager", "manager-update")):
+            bindir = os.path.join(self.plugins, pid, "bin")
+            os.makedirs(bindir)
+            path = os.path.join(bindir, verb)
+            with open(path, "w") as fh:
+                fh.write("#!/bin/sh\nexit 0\n")
+            os.chmod(path, 0o755)
+        self.old_env = dict(os.environ)
+        self.addCleanup(self._restore_env)
+        os.environ["PREFLIGHT_PLUGINS_DIR"] = self.plugins
+
+    def _restore_env(self):
+        os.environ.clear()
+        os.environ.update(self.old_env)
+
+    def row(self, pid, suffix="", state=None, **extra):
+        r = {"id": "fleet-plugins:%s%s" % (pid, suffix),
+             "pid": pid, "grade": "MISSING", "state": state}
+        r.update(extra)
+        return r
+
+    def test_before_the_gate_the_self_offer_existed(self):
+        # The mechanism, pinned as a regression shape:
+        # the update route for the panel's own plugin IS
+        # its own update verb — the verb whose bytes
+        # rmtree the installed tree and rescan. The gate
+        # exists because this resolution is correct and
+        # the act is legitimate — from any surface but
+        # the one running from that tree.
+        argv, _note = lib._update_act(self.SELF)
+        self.assertEqual(argv, [os.path.join(
+            self.plugins, self.SELF, "bin",
+            "preflight-update")])
+
+    def test_own_plugin_rows_carry_no_offer(self):
+        for suffix, state in (
+                ("", "not-installed"), ("", "not-enabled"),
+                ("", "enabled-drift"),
+                (":registration", "stale-copy"),
+                (":update", "available")):
+            r = self.row(self.SELF, suffix, state)
+            self.assertIsNone(lib.heal_plan(r), r["id"])
+            blocked = lib.heal_block(r)
+            self.assertIsNotNone(blocked, r["id"])
+            self.assertIn("Preflight's own plugin", blocked)
+            self.assertIn("close this panel mid-heal",
+                          blocked)
+            self.assertIn("State tab's Update button",
+                          blocked)
+            self.assertEqual(lib.heal_block_id(r),
+                             "self-reload")
+            stamped = lib.attach_heal_offers([dict(r)])[0]
+            self.assertNotIn("healAction", stamped)
+            self.assertEqual(
+                stamped["healBlocked"]["blockedBy"],
+                "self-reload")
+
+    def test_container_update_route_is_gated(self):
+        for suffix, state, extra in (
+                ("", "enabled-drift", {}),
+                (":registration", "stale-copy", {}),
+                (":update", "available", {}),
+                ("", "not-enabled",
+                 {"installedVersion": "0.5.1",
+                  "indexVersion": "0.5.2"})):
+            r = self.row(self.HOST, suffix, state, **extra)
+            self.assertIsNone(lib.heal_plan(r), r["id"])
+            blocked = lib.heal_block(r)
+            self.assertIsNotNone(blocked, r["id"])
+            self.assertIn("hosts this panel", blocked)
+            self.assertEqual(lib.heal_block_id(r),
+                             "host-reload")
+            stamped = lib.attach_heal_offers([dict(r)])[0]
+            self.assertNotIn("healAction", stamped)
+            self.assertEqual(
+                stamped["healBlocked"]["blockedBy"],
+                "host-reload")
+
+    def test_container_non_update_routes_not_gated(self):
+        # Install and plain enable cannot fire while the
+        # container hosts this panel, and close nothing
+        # when it does not — the gate covers the update
+        # route only.
+        for suffix, state, extra in (
+                ("", "not-installed", {}),
+                ("", "not-enabled",
+                 {"installedVersion": "0.5.2",
+                  "indexVersion": "0.5.2"})):
+            r = self.row(self.HOST, suffix, state, **extra)
+            self.assertIsNone(lib.heal_block(r), r["id"])
+            self.assertIsNone(lib.heal_block_id(r), r["id"])
+
+    def test_other_plugins_update_still_offered(self):
+        # The gate is scoped to the two surface-critical
+        # ids, not a blanket ban on update heals.
+        r = self.row("somacomarchy.manager", ":update",
+                     "available")
+        plan = lib.heal_plan(r)
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan["verb"], [os.path.join(
+            self.plugins, "somacomarchy.manager", "bin",
+            "manager-update")])
+        self.assertIsNone(lib.heal_block(r))
+
+    def test_satisfied_own_row_is_not_blocked(self):
+        # A PASS own-plugin row has no offer to gate:
+        # no block is stamped on a satisfied row.
+        r = {"id": "fleet-plugins:%s" % self.SELF,
+             "pid": self.SELF, "grade": "PASS"}
+        self.assertIsNone(lib.heal_plan(r))
+        self.assertIsNone(lib.heal_block(r))
+        stamped = lib.attach_heal_offers([dict(r)])[0]
+        self.assertNotIn("healAction", stamped)
+        self.assertNotIn("healBlocked", stamped)
+
+    def test_heal_all_snapshot_excludes_gated_rows(self):
+        # heal-all attempts exactly the rows carrying a
+        # healAction in the saved run; after the gate,
+        # the surface-critical rows are never in that
+        # set, so a Heal-all press cannot fire them.
+        rows = [self.row(self.SELF, ":update", "available"),
+                self.row(self.HOST, ":update", "available"),
+                self.row("somacomarchy.manager", ":update",
+                         "available")]
+        stamped = lib.attach_heal_offers(
+            [dict(r) for r in rows])
+        attempted = [r["id"] for r in stamped
+                     if r.get("healAction")]
+        self.assertEqual(attempted, [
+            "fleet-plugins:somacomarchy.manager:update"])
+
+
 class TestTui(unittest.TestCase):
     """v0.4.3 — the interactive terminal face. The core is
     driven directly: rows render from a fixture check set,
@@ -3311,6 +3496,476 @@ class TestAliasesInstaller(unittest.TestCase):
                 "# <<< somacomarchy aliases <<<\n"
                 "# >>> somacomarchy aliases >>>\n"),
             "broken")
+
+
+class TestStreamedActs(unittest.TestCase):
+    """v0.4.5 — streamed remedies and heals (founder order
+    2026-12-03 ~04:28 PT). The verbs' --stream mode emits
+    the act's own stdout/stderr as NDJSON events WHILE the
+    act runs — the panel's Log tab consumes exactly this
+    stream through SplitParser — and the graded result is
+    computed when the act's process exits, never when a
+    launcher spawns. The terminal (sudo) class states its
+    route in the stream; the Chrome-class remedy runs its
+    argv directly with no terminal anywhere on PATH."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="preflight-stream-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.bindir = os.path.join(self.tmp, "bin")
+        self.state = os.path.join(self.tmp, "state")
+        self.plugins = os.path.join(self.tmp, "plugins")
+        for d in (self.bindir, self.state, self.plugins):
+            os.makedirs(d)
+
+        def stub(name, body, lang="sh"):
+            path = os.path.join(self.bindir, name)
+            with open(path, "w") as fh:
+                if lang == "sh":
+                    fh.write("#!/bin/sh\n%s\n" % body)
+                else:
+                    fh.write("#!/usr/bin/env python3\n%s\n"
+                             % body)
+            os.chmod(path, 0o755)
+            return path
+
+        flipbin = os.path.join(self.bindir, "flipbin")
+        streamer = stub("streamer", "\n".join([
+            "import sys, time",
+            "print('line-one', flush=True)",
+            "time.sleep(1.6)",
+            "print('line-two', flush=True)",
+            "print('err-one', file=sys.stderr, flush=True)",
+            "open(%r, 'w').write('#!/bin/sh\\nexit 0\\n')"
+            % flipbin,
+            "import os; os.chmod(%r, 0o755)" % flipbin,
+        ]), lang="py")
+        failer = stub("failer",
+                      "echo boom-out\n"
+                      "echo 'the install exploded' >&2\n"
+                      "exit 3")
+        xdg = stub("xdg-terminal-exec",
+                   "for a in \"$@\"; do\n"
+                   "  if [ \"$a\" = \"termbad\" ]; then\n"
+                   "    echo 'no terminal available' >&2\n"
+                   "    exit 1\n"
+                   "  fi\n"
+                   "done\n"
+                   "echo 'fake terminal opened'\n"
+                   "exit 0")
+        npxbin = os.path.join(self.bindir, "npxbin")
+        stub("npx",
+             "echo 'npx: downloading the pinned build'\n"
+             "printf '#!/bin/sh\\nexit 0\\n' > %s\n"
+             "chmod +x %s\nexit 0" % (npxbin, npxbin))
+        missing = {"kind": "cmd", "argv": ["false"],
+                   "absentGrade": "MISSING",
+                   "failGrade": "MISSING"}
+        seed = {
+            "manifestVersion": 1,
+            "stamp": "TEST",
+            "sections": [{"id": "tools", "title": "Tools"}],
+            "items": [
+                {"id": "flip", "section": "tools",
+                 "label": "flipbin CLI",
+                 "probe": {"kind": "which", "target": "flipbin"},
+                 "gradeClass": "required",
+                 "remedy": "Run the streamer.",
+                 "source": "test record",
+                 "remedyAction": {
+                     "verb": [streamer], "label": "Make flipbin",
+                     "risk": "act", "note": "test"}},
+                {"id": "failer", "section": "tools",
+                 "label": "failbin CLI",
+                 "probe": dict(missing),
+                 "gradeClass": "required",
+                 "remedy": "Run the failer.",
+                 "source": "test record",
+                 "remedyAction": {
+                     "verb": [failer], "label": "Fail loudly",
+                     "risk": "act", "note": "test"}},
+                {"id": "termok", "section": "tools",
+                 "label": "termbin CLI",
+                 "probe": {"kind": "which", "target": "termbin"},
+                 "gradeClass": "required",
+                 "remedy": "Install it.",
+                 "source": "test record",
+                 "remedyAction": {
+                     "verb": [xdg, "--", "sudo", "pacman",
+                              "-S", "termbin"],
+                     "label": "Install termbin",
+                     "risk": "sensitive", "note": "test"}},
+                {"id": "termfail", "section": "tools",
+                 "label": "termbad CLI",
+                 "probe": {"kind": "which", "target": "termbad"},
+                 "gradeClass": "required",
+                 "remedy": "Install it.",
+                 "source": "test record",
+                 "remedyAction": {
+                     "verb": [xdg, "--", "sudo", "pacman",
+                              "-S", "termbad"],
+                     "label": "Install termbad",
+                     "risk": "sensitive", "note": "test"}},
+                {"id": "npxer", "section": "tools",
+                 "label": "npxbin CLI",
+                 "probe": {"kind": "which", "target": "npxbin"},
+                 "gradeClass": "required",
+                 "remedy": "Run npx.",
+                 "source": "test record",
+                 "remedyAction": {
+                     "verb": ["npx", "install", "thing"],
+                     "label": "Install via npx",
+                     "risk": "sensitive", "note": "test"}},
+            ],
+        }
+        self.seed = os.path.join(self.tmp, "checks.json")
+        with open(self.seed, "w") as fh:
+            json.dump(seed, fh)
+        self.env = base_env({
+            "HOME": self.tmp,
+            "PATH": self.bindir + ":/usr/bin:/bin",
+            "PREFLIGHT_STATE_DIR": self.state,
+            "PREFLIGHT_SEED": self.seed,
+            "PREFLIGHT_PLUGINS_DIR": self.plugins,
+        })
+
+    # -- stream plumbing ------------------------------------
+    def stream(self, argv, env=None):
+        """Run a verb in --stream mode, reading its stdout
+        line by line AS LINES ARRIVE. Returns (rc, events)
+        where events is a list of (obj, still_running) —
+        still_running records whether the process was
+        alive when that line was read, which is what
+        makes the mid-run assertions below assertions
+        about DURING, not after."""
+        proc = subprocess.Popen(
+            argv, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True,
+            env=env or self.env)
+        events = []
+        buf = ""
+        fd = proc.stdout.fileno()
+        while True:
+            if proc.poll() is not None:
+                rest = proc.stdout.read()
+                if rest:
+                    buf += rest
+                break
+            ready, _, _ = select.select([fd], [], [], 0.1)
+            if not ready:
+                continue
+            chunk = os.read(fd, 65536).decode("utf-8", "replace")
+            if not chunk:
+                break
+            buf += chunk
+            while "\n" in buf:
+                line, buf = buf.split("\n", 1)
+                if line.strip():
+                    events.append(
+                        (json.loads(line),
+                         proc.poll() is None))
+        for line in buf.splitlines():
+            if line.strip():
+                events.append((json.loads(line), False))
+        rc = proc.wait()
+        proc.stderr.read()
+        return rc, events
+
+    def remedy_stream(self, check_id, env=None):
+        return self.stream(
+            [sys.executable,
+             os.path.join(BIN, "preflight-remedy"),
+             check_id, "--stream"], env=env)
+
+    @staticmethod
+    def line_events(events):
+        return [o for o, _ in events
+                if o.get("streamEvent") == "line"]
+
+    @staticmethod
+    def result_of(events):
+        results = [o for o, _ in events
+                   if "kind" in o and "streamEvent" not in o]
+        assert len(results) == 1, events
+        return results[0]
+
+    # -- remedies --------------------------------------------
+    def test_stream_events_arrive_during_the_run(self):
+        rc, events = self.remedy_stream("flip")
+        self.assertEqual(rc, 0, events)
+        # The start event names the act and its route.
+        start = events[0][0]
+        self.assertEqual(start["streamEvent"], "start")
+        self.assertEqual(start["id"], "flip")
+        self.assertEqual(start["route"], "direct")
+        # MID-RUN: line-one reached the reader while the
+        # act was still running (it sleeps 1.6s before
+        # line-two) — the log receives output DURING the
+        # run, not only after the exit.
+        mid = [(o, alive) for o, alive in events
+               if o.get("streamEvent") == "line"
+               and o.get("line") == "line-one"]
+        self.assertEqual(len(mid), 1)
+        self.assertTrue(
+            mid[0][1],
+            "line-one arrived only after the act exited — "
+            "the stream is not live: %r" % (events,))
+        lines = self.line_events(events)
+        self.assertEqual([o["line"] for o in lines],
+                         ["line-one", "line-two", "err-one"])
+        self.assertEqual(lines[-1]["stream"], "stderr")
+        # The result is the LAST line and grades on exit:
+        # the flip the act performed is in its after grade.
+        result = self.result_of(events)
+        self.assertEqual(result["before"], "MISSING")
+        self.assertEqual(result["after"], "PASS")
+        self.assertEqual(result["actionExit"], 0)
+        self.assertTrue(result["streamed"])
+        self.assertIs(events[-1][0], result)
+
+    def test_stream_failing_remedy_lands_error_and_miss(self):
+        rc, events = self.remedy_stream("failer")
+        self.assertEqual(rc, 1, events)
+        lines = [o["line"] for o in self.line_events(events)]
+        self.assertIn("the install exploded", lines)
+        result = self.result_of(events)
+        self.assertEqual(result["actionExit"], 3)
+        self.assertEqual(result["after"], "MISSING")
+        self.assertFalse(result["changed"])
+        # The failure is receipted in the state log too.
+        records = open(os.path.join(
+            self.state, "remedies.jsonl")).read()
+        self.assertIn('"failer"', records)
+        self.assertIn('"actionExit": 3', records)
+
+    def test_terminal_route_states_itself_in_stream(self):
+        rc, events = self.remedy_stream("termok")
+        self.assertEqual(rc, 0, events)
+        start = events[0][0]
+        self.assertEqual(start["route"], "terminal")
+        notes = [o["line"] for o, _ in events
+                 if o.get("streamEvent") == "note"]
+        self.assertTrue(
+            any("terminal-mediated" in n for n in notes),
+            notes)
+        self.assertTrue(
+            any("verified by the re-grade" in n
+                for n in notes), notes)
+        self.assertTrue(
+            any("that re-grade is the verdict" in n
+                for n in notes), notes)
+        # The spawn is in the stream, and the grade is the
+        # honest one: the launcher returned, nothing is
+        # installed yet, the row keeps its miss.
+        self.assertIn("fake terminal opened",
+                      [o["line"] for o in
+                       self.line_events(events)])
+        result = self.result_of(events)
+        self.assertEqual(result["route"], "terminal")
+        self.assertEqual(result["after"], "MISSING")
+
+    def test_terminal_spawn_failure_is_named(self):
+        rc, events = self.remedy_stream("termfail")
+        self.assertEqual(rc, 1, events)
+        notes = [o["line"] for o, _ in events
+                 if o.get("streamEvent") == "note"]
+        self.assertTrue(
+            any("terminal spawn itself" in n
+                and "failed" in n for n in notes), notes)
+        self.assertIn("no terminal available",
+                      [o["line"] for o in
+                       self.line_events(events)])
+        result = self.result_of(events)
+        self.assertEqual(result["actionExit"], 1)
+        self.assertEqual(result["after"], "MISSING")
+
+    def test_direct_remedy_needs_no_terminal_on_path(self):
+        # The Chrome class: the verb is a bare npx argv and
+        # PATH carries no terminal binary at all — the act
+        # still runs, streams, and flips its grade.
+        nobin = os.path.join(self.tmp, "nobin")
+        os.makedirs(nobin)
+        target = os.path.join(nobin, "npxbin")
+        with open(os.path.join(nobin, "npx"), "w") as fh:
+            fh.write("#!/bin/sh\n"
+                     "echo 'npx: downloading the pinned "
+                     "build'\n"
+                     "printf '#!/bin/sh\\nexit 0\\n' > %s\n"
+                     "/bin/chmod +x %s\nexit 0\n"
+                     % (target, target))
+        os.chmod(os.path.join(nobin, "npx"), 0o755)
+        self.assertNotIn("xdg-terminal-exec",
+                         os.listdir(nobin))
+        env = dict(self.env)
+        env["PATH"] = nobin
+        rc, events = self.remedy_stream("npxer", env=env)
+        self.assertEqual(rc, 0, events)
+        self.assertEqual(events[0][0]["route"], "direct")
+        self.assertIn("npx: downloading the pinned build",
+                      [o["line"] for o in
+                       self.line_events(events)])
+        self.assertEqual(self.result_of(events)["after"],
+                         "PASS")
+
+    # -- heals ------------------------------------------------
+    def test_stream_heal_streams_and_flips(self):
+        home = os.path.join(self.tmp, "hhome")
+        plugins = os.path.join(home, ".config", "omarchy",
+                               "plugins")
+        state = os.path.join(self.tmp, "hstate")
+        mgr = os.path.join(self.tmp, "hmgr")
+        bindir = os.path.join(self.tmp, "hbin")
+        for d in (plugins, state, os.path.join(mgr, "repo"),
+                  bindir, os.path.join(home, ".local", "bin"),
+                  os.path.join(home, ".local", "state",
+                               "omarchy")):
+            os.makedirs(d, exist_ok=True)
+        pid = "somacomarchy.streambox"
+        with open(os.path.join(bindir, "omarchy-shell"),
+                  "w") as fh:
+            fh.write("#!/bin/sh\n"
+                     "if [ \"$1 $2\" = \"shell ping\" ]; then "
+                     "echo pong; fi\n"
+                     "if [ \"$1 $2\" = \"shell "
+                     "listShellConfig\" ]; then cat "
+                     "\"$HOME/.config/omarchy/shell.json\"; "
+                     "fi\nexit 0\n")
+        os.chmod(os.path.join(bindir, "omarchy-shell"),
+                 0o755)
+        with open(os.path.join(mgr, "repo", "fleet.json"),
+                  "w") as fh:
+            json.dump([{
+                "id": pid, "name": "Streambox",
+                "version": "0.2.0",
+                "repo": "https://example.invalid/streambox",
+                "install": "omarchy plugin add "
+                           "https://example.invalid/streambox"
+                           " --enable"}], fh)
+        pdir = os.path.join(plugins, pid)
+        os.makedirs(os.path.join(pdir, "bin"))
+        with open(os.path.join(pdir, "manifest.json"),
+                  "w") as fh:
+            json.dump({"id": pid, "version": "0.1.0",
+                       "kinds": ["service", "bar-widget",
+                                 "panel"]}, fh)
+        upd = os.path.join(pdir, "bin", "streambox-update")
+        with open(upd, "w") as fh:
+            fh.write("#!/usr/bin/env python3\n"
+                     "import json, os, time\n"
+                     "print('fetching streambox', flush=True)\n"
+                     "time.sleep(0.8)\n"
+                     "print('installing streambox', "
+                     "flush=True)\n"
+                     "p = os.path.join(os.path.dirname("
+                     "os.path.dirname(os.path.abspath("
+                     "__file__))), 'manifest.json')\n"
+                     "m = json.load(open(p))\n"
+                     "m['version'] = '0.2.0'\n"
+                     "json.dump(m, open(p, 'w'))\n")
+        os.chmod(upd, 0o755)
+        chk = os.path.join(pdir, "bin",
+                           "streambox-update-check")
+        with open(chk, "w") as fh:
+            fh.write("#!/bin/sh\nexit 0\n")
+        os.chmod(chk, 0o755)
+        with open(os.path.join(home, ".config", "omarchy",
+                               "shell.json"), "w") as fh:
+            json.dump({"version": 1,
+                       "bar": {"layout": {
+                           "right": [{"id": pid}]}},
+                       "plugins": [],
+                       "disabledPlugins": []}, fh)
+        env = base_env({
+            "HOME": home,
+            "PATH": bindir + ":/usr/bin:/bin",
+            "PREFLIGHT_STATE_DIR": state,
+            "PREFLIGHT_PLUGINS_DIR": plugins,
+            "MANAGER_STATE_DIR": mgr,
+            "SOMACOMARCHY_BIN_DIR": os.path.join(
+                home, ".local", "bin"),
+        })
+        # The run itself grades a bare fixture box NOT
+        # READY (exit 1) — its rows are what matters here.
+        _rc, out, _err = run(
+            [os.path.join(BIN, "preflight-run"), "--json",
+             "--all"], env)
+        row_id = "fleet-plugins:%s" % pid
+        rc, events = self.stream(
+            [sys.executable,
+             os.path.join(BIN, "preflight-heal"),
+             row_id, "--stream"], env=env)
+        self.assertEqual(rc, 0, events)
+        start = events[0][0]
+        self.assertEqual(start["streamEvent"], "start")
+        self.assertEqual(start["kind"], "heal")
+        mid = [(o, alive) for o, alive in events
+               if o.get("streamEvent") == "line"
+               and o.get("line") == "fetching streambox"]
+        self.assertEqual(len(mid), 1)
+        self.assertTrue(
+            mid[0][1],
+            "the heal's first line arrived only after its "
+            "exit — the stream is not live: %r" % (events,))
+        result = self.result_of(events)
+        self.assertEqual(result["kind"], "heal")
+        self.assertTrue(result["healed"])
+        self.assertEqual(result["after"], "PASS")
+        saved = json.load(open(os.path.join(
+            state, "last-run.json")))
+        healed = next(r for r in saved["items"]
+                      if r["id"] == row_id)
+        self.assertIn("healed", healed)
+        self.assertEqual(len(saved["heals"]), 1)
+
+    # -- the shipped seed's routing ---------------------------
+    def test_seed_routing_is_what_the_panel_runs(self):
+        data = json.load(open(os.path.join(
+            TREE, "checks.json")))
+        by_id = {it["id"]: it for it in data["items"]}
+        chrome = by_id["chrome-for-testing"]["remedyAction"]
+        self.assertEqual(
+            chrome["verb"],
+            ["npx", "-y", "@puppeteer/browsers",
+             "install", "chrome@157.0.8103.78",
+             "--path", "$HOME/workspace/tools/browsers"])
+        terminal_ids = {
+            "git", "sqlite3-module", "jq", "sqlite3-cli",
+            "node", "flock", "ffmpeg", "blender",
+            "capture-route"}
+        for it in data["items"]:
+            action = it.get("remedyAction")
+            if not action:
+                continue
+            route = lib.action_route(
+                lib.expand_argv(action["verb"]))
+            if it["id"] in terminal_ids:
+                self.assertEqual(route, "terminal", it["id"])
+                self.assertIn("Terminal-mediated",
+                              action["note"])
+                self.assertIn("re-grade", action["note"])
+                self.assertIn("Log tab", action["note"])
+            else:
+                self.assertEqual(route, "direct", it["id"])
+
+    def test_panel_wires_the_streamed_log(self):
+        qml = open(os.path.join(TREE, "Panel.qml")).read()
+        self.assertIn("SplitParser", qml)
+        self.assertIn('"--stream"', qml)
+        self.assertIn("onActLine", qml)
+        self.assertIn("finishRemedy", qml)
+        self.assertIn("finishHeal", qml)
+        self.assertIn('setTab("log")', qml)
+        self.assertIn("not queued", qml)
+        self.assertIn("liveActTitle", qml)
+        # The three act processes stream; none of them
+        # waits for the end to show anything.
+        for proc in ("remedyProcess", "healProcess",
+                     "healAllProcess"):
+            start = qml.index("id: " + proc)
+            end = qml.index("\n  Process {", start)
+            block = qml[start:end]
+            self.assertIn("SplitParser", block, proc)
+            self.assertNotIn("waitForEnd", block, proc)
 
 
 if __name__ == "__main__":

@@ -77,18 +77,30 @@ re-grades in place in last-run.json with a healed note),
 receipts it (mem body.heal + remedies.jsonl + the run's
 heals list), and never retries: one attempt per row per
 run. System/toolchain rows never gain a healAction.
+Two ids are surface-critical and never heal from this
+panel (v0.4.5, founder box evidence): Preflight itself
+and the container that hosts the panel — their update
+routes replace the installed tree and rescan + re-enable
+the plugin, and the shell's reload would close the
+pressing surface mid-heal; their rows carry a
+healBlocked (self-reload / host-reload) naming the gate
+and the alternative route instead of an offer.
 """
 
 import datetime
 import http.client
 import json
 import os
+import queue
 import shutil
 import socket
 import subprocess
 import sys
+import threading
+import time
 
 PLUGIN_ID = "somacomarchy.preflight"
+CONTAINER_ID = "somacomarchy.container"
 PLUGIN_NAME = "Preflight"
 REPO_URL = "https://github.com/SoMaCoSF/omarchy-preflight"
 SURFACE = "preflight"
@@ -2413,6 +2425,93 @@ def run_action(argv, timeout=1800):
                 "stderrTail": "the verb could not start: %s" % exc}
 
 
+def action_route(argv):
+    """The route a declared argv takes. "terminal" when the
+    argv is headed by xdg-terminal-exec — the sudo class: the
+    launcher returns when the terminal OPENS, not when the
+    work inside it finishes, so the act's completion is only
+    ever proven by the re-grade, never by this process
+    returning. Everything else is "direct": the process IS
+    the work, and its exit is the act's end (v0.4.5)."""
+    if argv and os.path.basename(str(argv[0])) \
+            == "xdg-terminal-exec":
+        return "terminal"
+    return "direct"
+
+
+def run_action_stream(argv, emit, timeout=1800):
+    """run_action, streaming (v0.4.5): the act runs once, no
+    shell, and every line it prints is handed to
+    emit(stream, line) — stream "stdout" or "stderr" — as
+    the line arrives, not after the process ends. Returns
+    the same dict shape as run_action (exit / timedOut /
+    tails), so the graded result of a streamed act is the
+    graded result of the act, unchanged; only the panel's
+    sight of it differs. A verb that cannot start emits its
+    failure as one stderr line and reports exit None, the
+    run_action discipline."""
+    try:
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE,
+                                text=True, bufsize=1)
+    except Exception as exc:
+        line = "the verb could not start: %s" % exc
+        emit("stderr", line)
+        return {"exit": None, "timedOut": False,
+                "stdoutTail": "", "stderrTail": line}
+    lines = queue.Queue()
+
+    def reader(stream, fh):
+        try:
+            for raw in fh:
+                lines.put((stream, raw.rstrip("\n")))
+        except Exception:
+            pass
+        lines.put((stream, None))
+
+    threads = []
+    for stream, fh in (("stdout", proc.stdout),
+                       ("stderr", proc.stderr)):
+        t = threading.Thread(target=reader, args=(stream, fh),
+                             daemon=True)
+        t.start()
+        threads.append(t)
+    tails = {"stdout": [], "stderr": []}
+    open_streams = 2
+    timed_out = False
+    deadline = None if timeout is None \
+        else time.monotonic() + timeout
+    while open_streams:
+        wait = 0.2
+        if deadline is not None:
+            wait = max(0.0, min(wait, deadline - time.monotonic()))
+        try:
+            stream, line = lines.get(timeout=wait)
+        except queue.Empty:
+            if deadline is not None \
+                    and time.monotonic() >= deadline \
+                    and proc.poll() is None:
+                timed_out = True
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                deadline = None
+            continue
+        if line is None:
+            open_streams -= 1
+            continue
+        tails[stream].append(line)
+        emit(stream, line)
+    exit_code = proc.wait()
+    for t in threads:
+        t.join(timeout=2)
+    return {"exit": None if timed_out else exit_code,
+            "timedOut": timed_out,
+            "stdoutTail": "\n".join(tails["stdout"])[-1500:],
+            "stderrTail": "\n".join(tails["stderr"])[-800:]}
+
+
 def write_remedy_receipt(record):
     """One imbuuid-mem record per remedy execution (kind panel,
     surface preflight, body.remedy carrying the act), through
@@ -2610,6 +2709,14 @@ def heal_plan(row):
                 "note": note}
 
     def update_offer(verb_label):
+        if pid == CONTAINER_ID:
+            # The host gate (v0.4.5): the container's
+            # update route replaces its tree and rescans +
+            # re-enables it, and the reload closes every
+            # hosted surface — this panel included, when
+            # it is hosted there. heal_block names the
+            # gate on the row instead.
+            return None
         act = _update_act(pid)
         if act is None:
             return None
@@ -2622,6 +2729,17 @@ def heal_plan(row):
                             "rescans + enables as part of "
                             "applying")
 
+    if pid is not None and pid == PLUGIN_ID:
+        # The self gate (v0.4.5, founder box evidence
+        # 2026-12-03 ~04:29 PT — "i click heal and it
+        # closes"): a heal never acts on the plugin whose
+        # panel the operator is pressing from. Every route
+        # below replaces or reloads this plugin (its update
+        # verb removes the installed tree, rescans and
+        # re-enables it), and the shell's reload destroys
+        # the running panel mid-heal. heal_block carries
+        # the named reason the row shows instead.
+        return None
     if pid and rid == "fleet-plugins:%s" % pid:
         if state == "not-installed":
             if shutil.which("somacomarchy"):
@@ -2750,9 +2868,89 @@ def heal_plan(row):
     return None
 
 
+def _surface_critical_block(row):
+    """(reason, blockedBy) when the row's heal would tear
+    down the surface the operator is pressing from, else
+    None. The gate is scoped to exactly the states that
+    would otherwise carry an offer, and to two ids:
+
+    - PLUGIN_ID itself (blockedBy "self-reload"): every
+      heal route for its own fleet rows acts on this
+      plugin — the update route's verb removes the
+      installed tree, rescans and re-enables the plugin;
+      the install/enable routes reload it the same way —
+      and the shell's reload destroys the running panel
+      mid-heal (founder box evidence, 2026-12-03 ~04:29
+      PT: the Heal press showed "Healing...", then the
+      panel was gone). Preflight's own update route is
+      its State tab's Update button, which names the
+      reload before it acts.
+    - CONTAINER_ID's update route (blockedBy
+      "host-reload"): the same replacement + rescan
+      applied to the container this panel is normally
+      hosted in closes every hosted surface, this panel
+      included. The container's non-update routes
+      (install, plain enable) cannot fire while it hosts
+      this panel and stay offered."""
+    rid = row.get("id", "")
+    pid = row.get("pid")
+    state = row.get("state")
+    if pid == PLUGIN_ID:
+        offered = (
+            (rid == "fleet-plugins:%s" % pid and state in
+             ("not-installed", "not-enabled",
+              "enabled-drift"))
+            or (rid == "fleet-plugins:%s:registration" % pid
+                and state == "stale-copy")
+            or (rid == "fleet-plugins:%s:update" % pid
+                and state == "available"))
+        if not offered:
+            return None
+        return ("this row is Preflight's own plugin — a "
+                "heal here acts on the plugin this panel "
+                "runs from: its update verb removes the "
+                "installed tree, rescans and re-enables "
+                "the plugin (an install or enable reloads "
+                "it the same way), and the shell's reload "
+                "would close this panel mid-heal. "
+                "Preflight updates itself from its State "
+                "tab's Update button, which names the "
+                "reload before it acts", "self-reload")
+    if pid == CONTAINER_ID:
+        stale_unenabled = (
+            state == "not-enabled"
+            and row.get("installedVersion")
+            and row.get("indexVersion")
+            and str(row.get("installedVersion"))
+            != str(row.get("indexVersion")))
+        offered = (
+            (rid == "fleet-plugins:%s" % pid and
+             (state == "enabled-drift" or stale_unenabled))
+            or (rid == "fleet-plugins:%s:registration" % pid
+                and state == "stale-copy")
+            or (rid == "fleet-plugins:%s:update" % pid
+                and state == "available"))
+        if not offered:
+            return None
+        return ("this row is the container that hosts "
+                "this panel — its update verb replaces "
+                "the container's installed tree and "
+                "rescans + re-enables it, and the reload "
+                "would close every hosted surface, this "
+                "panel included. Update the container "
+                "from its own surface or with the CLI "
+                "(somacomarchy update %s), which name "
+                "the reload before acting"
+                % pid, "host-reload")
+    return None
+
+
 def heal_block(row):
     """Why a row that would otherwise carry a heal
-    offer is blocked, or None. v0.4.4: the forma
+    offer is blocked, or None. v0.4.5: the
+    surface-critical gate (_surface_critical_block) —
+    a heal never acts on this plugin itself or on the
+    container hosting the panel. v0.4.4: the forma
     internal-install heals are cargo builds, so a
     missing Rust toolchain blocks them — the block and
     the order (the toolchain row heals first) are
@@ -2760,6 +2958,9 @@ def heal_block(row):
     toolchain heal silently. The block is computed from
     the same toolchain reading the toolchain probe
     grades from (_toolchain_working)."""
+    crit = _surface_critical_block(row)
+    if crit:
+        return crit[0]
     rid = row.get("id", "")
     if rid not in ("forma-install",
                    "forma-geometry-bridge"):
@@ -2776,14 +2977,29 @@ def heal_block(row):
            "order is stated, never chained" % verb
 
 
+def heal_block_id(row):
+    """The machine name of the row's heal block, or
+    None: "self-reload" / "host-reload" (the v0.4.5
+    surface-critical gate) or "rust-toolchain" (the
+    v0.4.4 forma cargo block)."""
+    crit = _surface_critical_block(row)
+    if crit:
+        return crit[1]
+    if heal_block(row):
+        return "rust-toolchain"
+    return None
+
+
 def attach_heal_offers(rows):
     """Stamp each row's computed heal offer, in place.
     Called by the run engine on fresh rows and by the heal
     verb on re-probed rows, so a saved run's offers always
     reflect the box as last graded. A row whose heal is
     blocked (v0.4.4: a forma install heal with no Rust
-    toolchain standing) carries healBlocked with the
-    reason and the order instead of an offer."""
+    toolchain standing; v0.4.5: a surface-critical row —
+    this plugin itself, or the container's update route)
+    carries healBlocked with the reason and the block's
+    name instead of an offer."""
     for row in rows:
         plan = heal_plan(row)
         if plan:
@@ -2795,7 +3011,8 @@ def attach_heal_offers(rows):
             if blocked:
                 row["healBlocked"] = {
                     "reason": blocked,
-                    "blockedBy": "rust-toolchain",
+                    "blockedBy": heal_block_id(row)
+                    or "rust-toolchain",
                 }
             else:
                 row.pop("healBlocked", None)

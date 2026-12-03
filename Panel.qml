@@ -37,6 +37,13 @@ import qs.Commons
 //             own repo — check, snapshot, install, one verdict;
 //             a build ahead of the published one is never
 //             overwritten.
+//   Log       the active log (v0.4.5): remedy and heal acts
+//             stream here line by line as they run — the
+//             running act's live output at the top, the
+//             panel's own run log (runs, acts, receipts)
+//             behind it. The log is where an act's truth is:
+//             a re-grade happens when the act's process
+//             exits, never when a launcher spawns.
 //   Docs      the files this tree ships, read in-panel as
 //             plain text (DC1–DC4).
 //
@@ -80,6 +87,20 @@ import qs.Commons
 // standing the row shows its healBlocked reason (the block
 // and the order) instead of a button. A conflicted enablement grade
 // carries no heal button: a heal never acts on a conflict.
+//
+// Streamed acts + the active log (v0.4.5, founder order
+// 2026-12-03 ~04:28 PT): remedies and heals run through the
+// panel's own machinery — the verbs' --stream mode emits
+// the act's stdout/stderr as it happens and the panel reads
+// it with SplitParser into the Log tab; a receipt line lands
+// there as each act completes or fails. Non-sudo remedies
+// run their argv directly (the pinned Chrome's npx remedy
+// first: it never needed a terminal). The sudo class keeps
+// its honest route — xdg-terminal-exec for the prompt — and
+// states it in the log: the spawn is shown, and completion
+// is verified by the re-grade, never assumed; a spawn that
+// itself fails is named in the log and on the row. A second
+// press while an act runs is refused in the log, not queued.
 Item {
   id: root
 
@@ -132,6 +153,26 @@ Item {
   property string healRunningId: ""
   property var healResults: ({})
   property string healAllNote: ""
+
+  // Active log state (v0.4.5): the Log tab's lines for
+  // this session — the running act's streamed output as
+  // it happens, the panel's run log behind it, and one
+  // receipt line per act as it completes or fails. The
+  // pending slots hold a streamed act's final result
+  // object between its last line and the process exit
+  // that applies it.
+  property string liveActTitle: ""
+  property var logLines: []
+  onLogLinesChanged: {
+    if (root.activeTab === "log")
+      Qt.callLater(function () {
+        flick.contentY = Math.max(
+          0, flick.contentHeight - flick.height)
+      })
+  }
+  property var pendingRemedy: null
+  property var pendingHeal: null
+  property var pendingHealAll: null
 
   // Docs seat state.
   property var docsList: []
@@ -242,11 +283,206 @@ Item {
     runProcess.running = true
   }
 
+  // ---- the active log (v0.4.5) ---------------------------
+
+  function logAppend(line) {
+    var next = root.logLines.slice()
+    next.push(String(line))
+    if (next.length > 800)
+      next = next.slice(next.length - 800)
+    root.logLines = next
+  }
+
+  function busyActName() {
+    if (root.remedyBusy) return "remedy " + root.remedyRunningId
+    if (root.healBusy)
+      return root.healRunningId === "__all__"
+        ? "heal all platform items"
+        : "heal " + root.healRunningId
+    if (root.running) return "the check run"
+    return ""
+  }
+
+  function rowById(id) {
+    var items = (probe.lastRun && probe.lastRun.items)
+      || []
+    for (var i = 0; i < items.length; i++)
+      if (String(items[i].id) === String(id)) return items[i]
+    return null
+  }
+
+  function logActStart(kind, id, label) {
+    root.liveActTitle = (kind === "remedy" ? "remedy " : "heal ")
+      + id + (label ? " · " + label : "")
+    root.logAppend("— " + root.liveActTitle + " —")
+    root.setTab("log")
+  }
+
+  function remedyReceiptLine(r) {
+    if (!r) return ""
+    if (r.error)
+      return "receipt · remedy " + String(r.id || "")
+        + " refused — " + String(r.error)
+    return "receipt · remedy " + String(r.id || "") + " — "
+      + String(r.before || "?") + " -> "
+      + String(r.after || "?")
+      + " · action exit "
+      + (r.actionExit === null || r.actionExit === undefined
+         ? "none" : String(r.actionExit))
+      + " · memory receipt: "
+      + (String(r.memReceipt || "").indexOf("written") === 0
+         ? "written" : "absent")
+  }
+
+  function healReceiptLine(r) {
+    if (!r) return ""
+    if (r.error)
+      return "receipt · heal " + String(r.id || "")
+        + " refused — " + String(r.error)
+    if (r.skipped)
+      return "receipt · heal " + String(r.id || "")
+        + " skipped — " + String(r.skipped)
+    return "receipt · heal " + String(r.id || "") + " — "
+      + String(r.before || "?") + " -> "
+      + String(r.after || "?")
+      + " · action exit "
+      + (r.actionExit === null || r.actionExit === undefined
+         ? "none" : String(r.actionExit))
+      + " · memory receipt: "
+      + (String(r.memReceipt || "").indexOf("written") === 0
+         ? "written" : "absent")
+  }
+
+  function applyHealResult(r) {
+    if (!r || !(r.id || r.error)) return
+    var next = {}
+    for (var k in root.healResults) next[k] = root.healResults[k]
+    next[r.id || ""] = r
+    root.healResults = next
+    root.logAppend(root.healReceiptLine(r))
+  }
+
+  // One streamed line from a remedy / heal / heal-all
+  // process: a stream event goes to the log as it
+  // arrives; the act's final result object is stashed
+  // and applied when the process exits (the re-grade
+  // moment), never earlier.
+  function onActLine(kind, line) {
+    var parsed = null
+    try { parsed = JSON.parse(String(line)) } catch (e) {}
+    if (parsed && parsed.streamEvent) {
+      if (parsed.streamEvent === "line") {
+        root.logAppend(parsed.stream === "stderr"
+          ? "  err · " + String(parsed.line || "")
+          : "  " + String(parsed.line || ""))
+      } else if (parsed.streamEvent === "note") {
+        root.logAppend(String(parsed.line || ""))
+      } else if (parsed.streamEvent === "start") {
+        if (parsed.route === "terminal")
+          root.logAppend("route: terminal — this act opens "
+            + "a terminal for the sudo prompt; its spawn is "
+            + "below, its completion is the re-grade")
+      } else if (parsed.streamEvent === "result") {
+        root.applyHealResult(parsed.result)
+      }
+      return
+    }
+    if (parsed && (parsed.kind || parsed.error)) {
+      if (kind === "remedy") root.pendingRemedy = parsed
+      else if (kind === "heal") root.pendingHeal = parsed
+      else if (kind === "healall") root.pendingHealAll = parsed
+      return
+    }
+    if (String(line || "").trim() !== "")
+      root.logAppend("  " + String(line))
+  }
+
+  function finishRemedy() {
+    var id = root.remedyRunningId
+    var parsed = root.pendingRemedy
+    root.pendingRemedy = null
+    root.remedyBusy = false
+    root.remedyRunningId = ""
+    root.liveActTitle = ""
+    if (parsed && (parsed.id || parsed.error)) {
+      var next = {}
+      for (var k in root.remedyResults)
+        next[k] = root.remedyResults[k]
+      next[parsed.id || id] = parsed
+      root.remedyResults = next
+      root.logAppend(root.remedyReceiptLine(parsed))
+    } else {
+      var failed = {}
+      for (var k2 in root.remedyResults)
+        failed[k2] = root.remedyResults[k2]
+      failed[id] = { "error": "the remedy verb returned no "
+        + "readable result" }
+      root.remedyResults = failed
+      root.logAppend("receipt · remedy " + id
+        + " — the remedy verb returned no readable result")
+    }
+    probe.refresh()
+  }
+
+  function finishHeal() {
+    var id = root.healRunningId
+    var parsed = root.pendingHeal
+    root.pendingHeal = null
+    root.healBusy = false
+    root.healRunningId = ""
+    root.liveActTitle = ""
+    if (parsed && (parsed.id || parsed.error)) {
+      root.applyHealResult(parsed)
+    } else {
+      var failed = {}
+      for (var k in root.healResults)
+        failed[k] = root.healResults[k]
+      failed[id] = { "error": "the heal verb returned no "
+        + "readable result" }
+      root.healResults = failed
+      root.logAppend("receipt · heal " + id
+        + " — the heal verb returned no readable result")
+    }
+    probe.refresh()
+  }
+
+  function finishHealAll() {
+    var parsed = root.pendingHealAll
+    root.pendingHealAll = null
+    root.healBusy = false
+    root.healRunningId = ""
+    root.liveActTitle = ""
+    if (parsed && parsed.results) {
+      root.healAllNote = "heal all: "
+        + String((parsed.healed || []).length)
+        + " of " + String(parsed.attempted || 0)
+        + " platform item(s) healed — one attempt each, "
+        + "receipts in the run's heals list"
+    } else if (parsed && parsed.error) {
+      root.healAllNote = "heal all refused: "
+        + String(parsed.error)
+    } else {
+      root.healAllNote = "heal all returned no readable result"
+    }
+    root.logAppend("receipt · " + root.healAllNote)
+    probe.refresh()
+  }
+
   function runRemedy(id) {
-    if (remedyBusy || running) return
+    if (remedyBusy || healBusy || running) {
+      root.logAppend("refused: remedy " + id
+        + " pressed while " + root.busyActName()
+        + " is running — not queued")
+      root.setTab("log")
+      return
+    }
     remedyBusy = true
     remedyRunningId = id
-    remedyProcess.command = [root.remedyPath, id]
+    root.pendingRemedy = null
+    var row = root.rowById(id)
+    root.logActStart("remedy", id,
+      row ? String((row.remedyAction || {}).label || "") : "")
+    remedyProcess.command = [root.remedyPath, id, "--stream"]
     remedyProcess.running = true
   }
 
@@ -254,6 +490,13 @@ Item {
     var r = root.remedyResults[id]
     if (!r) return ""
     if (r.error) return "remedy refused: " + String(r.error)
+    if (r.route === "terminal"
+        && r.actionExit !== null && r.actionExit !== undefined
+        && r.actionExit !== 0)
+      return "remedy failed: the terminal spawn itself "
+        + "failed (launcher exit " + String(r.actionExit)
+        + ") — nothing was installed; the Log tab carries "
+        + "the failure"
     return "remedy ran: " + String(r.before || "?") + " -> "
       + String(r.after || "?")
       + (r.changed ? "" : " (grade unchanged)")
@@ -266,18 +509,35 @@ Item {
   }
 
   function runHeal(id) {
-    if (healBusy || running) return
+    if (remedyBusy || healBusy || running) {
+      root.logAppend("refused: heal " + id
+        + " pressed while " + root.busyActName()
+        + " is running — not queued")
+      root.setTab("log")
+      return
+    }
     healBusy = true
     healRunningId = id
-    healProcess.command = [root.healPath, id]
+    root.pendingHeal = null
+    var row = root.rowById(id)
+    root.logActStart("heal", id,
+      row ? String((row.healAction || {}).label || "") : "")
+    healProcess.command = [root.healPath, id, "--stream"]
     healProcess.running = true
   }
 
   function runHealAll() {
-    if (healBusy || running) return
+    if (remedyBusy || healBusy || running) {
+      root.logAppend("refused: heal all pressed while "
+        + root.busyActName() + " is running — not queued")
+      root.setTab("log")
+      return
+    }
     healBusy = true
     healRunningId = "__all__"
     root.healAllNote = ""
+    root.pendingHealAll = null
+    root.logActStart("heal", "all platform items", "")
     healAllProcess.running = true
   }
 
@@ -452,106 +712,52 @@ Item {
         } catch (e) {
           root.lastVerdict = "the run returned no readable result"
         }
+        root.logAppend("run · " + root.lastVerdict)
         probe.refresh()
         if (ok) root.setTab("results")
       }
     }
   }
 
+  // Remedy and heal acts stream (v0.4.5): SplitParser
+  // hands each line to the log as it arrives; the result
+  // object the verb prints last is applied on process
+  // exit — the re-grade moment — by the finishers above.
   Process {
     id: remedyProcess
     running: false
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var id = root.remedyRunningId
-        root.remedyBusy = false
-        root.remedyRunningId = ""
-        try {
-          var parsed = JSON.parse(String(text || ""))
-          if (parsed && (parsed.id || parsed.error)) {
-            var next = {}
-            for (var k in root.remedyResults)
-              next[k] = root.remedyResults[k]
-            next[parsed.id || id] = parsed
-            root.remedyResults = next
-          }
-        } catch (e) {
-          var failed = {}
-          for (var k2 in root.remedyResults)
-            failed[k2] = root.remedyResults[k2]
-          failed[id] = { "error": "the remedy verb returned no "
-            + "readable result" }
-          root.remedyResults = failed
-        }
-        probe.refresh()
-      }
+    stdout: SplitParser {
+      onRead: function (line) { root.onActLine("remedy", line) }
+    }
+    onRunningChanged: {
+      if (!running && root.remedyBusy) root.finishRemedy()
     }
   }
 
   Process {
     id: healProcess
     running: false
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var id = root.healRunningId
-        root.healBusy = false
-        root.healRunningId = ""
-        try {
-          var parsed = JSON.parse(String(text || ""))
-          if (parsed && (parsed.id || parsed.error)) {
-            var next = {}
-            for (var k in root.healResults)
-              next[k] = root.healResults[k]
-            next[parsed.id || id] = parsed
-            root.healResults = next
-          }
-        } catch (e) {
-          var failed = {}
-          for (var k2 in root.healResults)
-            failed[k2] = root.healResults[k2]
-          failed[id] = { "error": "the heal verb returned no "
-            + "readable result" }
-          root.healResults = failed
-        }
-        probe.refresh()
-      }
+    stdout: SplitParser {
+      onRead: function (line) { root.onActLine("heal", line) }
+    }
+    onRunningChanged: {
+      if (!running && root.healBusy
+          && root.healRunningId !== "__all__")
+        root.finishHeal()
     }
   }
 
   Process {
     id: healAllProcess
     running: false
-    command: [root.healPath, "--all-platform"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.healBusy = false
-        root.healRunningId = ""
-        try {
-          var parsed = JSON.parse(String(text || ""))
-          if (parsed && parsed.results) {
-            var next = {}
-            for (var k in root.healResults)
-              next[k] = root.healResults[k]
-            for (var i = 0; i < parsed.results.length; i++)
-              next[String(parsed.results[i].id || "")] = parsed.results[i]
-            root.healResults = next
-            root.healAllNote = "heal all: "
-              + String((parsed.healed || []).length)
-              + " of " + String(parsed.attempted || 0)
-              + " platform item(s) healed — one attempt each, "
-              + "receipts in the run's heals list"
-          } else {
-            root.healAllNote = "heal all refused: "
-              + String((parsed && parsed.error) || "no readable result")
-          }
-        } catch (e) {
-          root.healAllNote = "heal all returned no readable result"
-        }
-        probe.refresh()
-      }
+    command: [root.healPath, "--all-platform", "--stream"]
+    stdout: SplitParser {
+      onRead: function (line) { root.onActLine("healall", line) }
+    }
+    onRunningChanged: {
+      if (!running && root.healBusy
+          && root.healRunningId === "__all__")
+        root.finishHealAll()
     }
   }
 
@@ -586,6 +792,7 @@ Item {
         }
         root.lastVerdict = verdict !== "" ? verdict
           : "the update ended without a verdict — see the plugin state log"
+        root.logAppend("update · " + root.lastVerdict)
         probe.refresh()
       }
     }
@@ -787,7 +994,9 @@ Item {
               + "their Heal button (and Heal all platform items) acts through "
               + "the fleet's own verbs and re-grades the row in place. System "
               + "and toolchain items never heal — remedies only — except the "
-              + "Rust toolchain: rustup is user-scope, so its row heals too."
+              + "Rust toolchain: rustup is user-scope, so its row heals too. "
+              + "Remedy and heal acts stream to the Log tab as they run, and "
+              + "a row re-grades when the act's process exits."
             color: Qt.darker(Color.foreground, 1.4)
             font.pixelSize: Style.font.caption
             wrapMode: Text.Wrap
@@ -817,6 +1026,11 @@ Item {
               text: "State"
               font.bold: root.activeTab === "state"
               onClicked: root.setTab("state")
+            }
+            Button {
+              text: "Log"
+              font.bold: root.activeTab === "log"
+              onClicked: root.setTab("log")
             }
             Button {
               text: "Docs"
@@ -1007,9 +1221,10 @@ Item {
                 Button {
                   text: root.healBusy
                       && root.healRunningId === "__all__"
-                    ? "Healing…"
+                    ? "Healing all platform items…"
                     : "Heal all platform items"
-                  enabled: !root.healBusy && !root.running
+                  enabled: !root.healBusy && !root.remedyBusy
+                    && !root.running
                   onClicked: root.runHealAll()
                 }
                 Text {
@@ -1097,10 +1312,13 @@ Item {
                   Button {
                     text: root.remedyBusy
                         && root.remedyRunningId === String(modelData.id)
-                      ? "Running…"
+                      ? "Running: "
+                        + String((modelData.remedyAction || {}).label
+                                 || "remedy") + "…"
                       : String((modelData.remedyAction || {}).label
                                || "Run remedy")
-                    enabled: !root.remedyBusy && !root.running
+                    enabled: !root.remedyBusy && !root.healBusy
+                      && !root.running
                     font.bold: (modelData.remedyAction || {}).risk
                       === "sensitive"
                     palette.buttonText: (modelData.remedyAction || {}).risk
@@ -1144,10 +1362,13 @@ Item {
                   Button {
                     text: root.healBusy
                         && root.healRunningId === String(modelData.id)
-                      ? "Healing…"
+                      ? "Healing: "
+                        + String((modelData.healAction || {}).label
+                                 || "heal") + "…"
                       : String((modelData.healAction || {}).label
                                || "Heal")
-                    enabled: !root.healBusy && !root.running
+                    enabled: !root.healBusy && !root.remedyBusy
+                      && !root.running
                     font.bold: (modelData.healAction || {}).risk
                       === "sensitive"
                     palette.buttonText: (modelData.healAction || {}).risk
@@ -1642,6 +1863,61 @@ Item {
                   font.pixelSize: Style.font.caption
                 }
               }
+            }
+          }
+
+          // ================= Log tab =================
+          ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+            visible: root.activeTab === "log"
+
+            RowLayout {
+              Layout.fillWidth: true
+              spacing: Style.space(6)
+
+              Text {
+                Layout.fillWidth: true
+                text: root.liveActTitle
+                  ? "now running: " + root.liveActTitle
+                  : "no act running"
+                color: Color.foreground
+                font.pixelSize: Style.font.body
+                font.bold: !!root.liveActTitle
+                wrapMode: Text.Wrap
+              }
+              Button {
+                text: "Clear log"
+                enabled: root.logLines.length > 0
+                  && !root.liveActTitle
+                onClicked: root.logLines = []
+              }
+            }
+            Text {
+              Layout.fillWidth: true
+              text: "Remedy and heal acts stream their output "
+                + "here as they run — the running act's live "
+                + "output first, the panel's run log for the "
+                + "session behind it. A row re-grades when "
+                + "the act's process exits, never when a "
+                + "launcher spawns; a terminal-mediated act "
+                + "states its route here, and its completion "
+                + "is the re-grade after the terminal work, "
+                + "never an assumption. Each act leaves one "
+                + "receipt line as it completes or fails."
+              color: Qt.darker(Color.foreground, 1.4)
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
+            }
+            Text {
+              Layout.fillWidth: true
+              text: root.logLines.length
+                ? root.logLines.join("\n")
+                : "nothing yet — run the checks, or press a "
+                  + "remedy or a heal on the Results tab"
+              color: Qt.darker(Color.foreground, 1.2)
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.Wrap
             }
           }
 

@@ -31,7 +31,15 @@ being forma's own install verbs (bin/forma-install,
 bin/forma-kernel-install). Both are cargo builds, so a
 missing Rust toolchain blocks the heal: the refusal
 below names the block and the order (the toolchain row
-heals first) — never a silent chain.
+heals first) — never a silent chain. The third boundary
+(v0.4.5, founder box evidence) is surface-critical: a
+heal never acts on this plugin itself or on the
+container hosting the panel — those acts replace the
+tree and force a shell reload that closes the pressing
+surface mid-heal — so heal_plan offers neither, the
+rows carry the gate as healBlocked (self-reload /
+host-reload), and the refusal below names it before
+any satisfied check.
 
 The flow, per heal:
 
@@ -64,6 +72,17 @@ order; a row an earlier heal already fixed answers
 "already satisfied" on its fresh probe and is recorded
 as skipped, not re-acted on.
 
+--stream (v0.4.5) is the panel's mode, the remedy verb's
+protocol: one JSON object per line — a
+{"streamEvent": "start", kind, id, label, route, argv}
+per heal, {"streamEvent": "line", stream, line} for the
+act's own output as it arrives, a
+{"streamEvent": "result", result} per heal under
+--all-platform, and the result object (single heal) or
+the heal-all summary as the final line, with "streamed":
+true. The panel's Log tab consumes it; grades, receipts
+and the run patching are exactly the plain mode's.
+
 Exit: 0 when the act ran and exited 0 (heal-all: when
 every attempted act exited 0); 1 when an act ran and
 exited non-zero (or could not start / timed out); 2 on
@@ -91,10 +110,12 @@ def source_item_id(row_id):
     return row_id
 
 
-def heal_one(manifest, row_id):
+def heal_one(manifest, row_id, emit=None):
     """One heal attempt for one row. Returns (output, exit
     code). The caller passes an id, never a command: the
-    act comes from heal_plan over a fresh probe."""
+    act comes from heal_plan over a fresh probe. With
+    emit given (--stream), the act's output lines are
+    handed to it as stream events as they arrive."""
     item = lib.find_item(manifest, source_item_id(row_id))
     if item is None:
         return {
@@ -117,6 +138,22 @@ def heal_one(manifest, row_id):
         }, 2
     plan = lib.heal_plan(row)
     if plan is None:
+        blocked_first = lib.heal_block(row)
+        if blocked_first:
+            # A gated row (v0.4.5: the surface-critical
+            # gate; v0.4.4: the toolchain block) refuses
+            # by name BEFORE the satisfied check: a
+            # PASS-with-drift row for this plugin itself
+            # or its host container is not "already
+            # satisfied" — it is a heal the gate forbids
+            # from this surface, and the refusal says so.
+            return {
+                "error": "row %r is not healable: its "
+                         "heal is blocked — %s"
+                         % (row_id, blocked_first),
+                "refusal": "not-healable", "id": row_id,
+                "before": row["grade"],
+            }, 2
         if row["grade"] == "PASS":
             # No act runs, but the fresh grade is the
             # truth the verb just read: patch it into the
@@ -149,7 +186,18 @@ def heal_one(manifest, row_id):
         }, 2
 
     before = row["grade"]
-    outcome = lib.run_action(plan["verb"])
+    route = lib.action_route(plan["verb"])
+    if emit is not None:
+        emit({"streamEvent": "start", "kind": "heal",
+              "id": row_id, "label": plan.get("label", ""),
+              "route": route, "argv": plan["verb"]})
+        outcome = lib.run_action_stream(
+            plan["verb"],
+            lambda s, line: emit(
+                {"streamEvent": "line", "id": row_id,
+                 "stream": s, "line": line}))
+    else:
+        outcome = lib.run_action(plan["verb"])
 
     after_rows = lib.run_one(item)
     after_row = next((r for r in after_rows
@@ -184,6 +232,7 @@ def heal_one(manifest, row_id):
             "risk": plan.get("risk", ""),
             "verb": plan["verb"],
         },
+        "route": route,
         "before": before,
         "beforeDetail": row.get("detail", ""),
         "actionExit": outcome["exit"],
@@ -200,20 +249,23 @@ def heal_one(manifest, row_id):
     }, (0 if outcome["exit"] == 0 else 1)
 
 
-def heal_all(manifest):
+def heal_all(manifest, emit=None):
+    """Returns (summary, exit code); the caller prints the
+    summary. With emit given (--stream), each heal's own
+    output streams through it and each heal's result is
+    emitted as a result event as it lands."""
     run = lib.load_last_run()
     if run is None or not isinstance(run.get("items"), list):
-        print(json.dumps({
+        return {
             "error": "no last run to heal from — run the "
                      "checks first",
-            "refusal": "no-run"}))
-        return 2
+            "refusal": "no-run"}, 2
     ids = [r["id"] for r in run["items"]
            if r.get("healAction")]
     results = []
     worst = 0
     for row_id in ids:
-        out, rc = heal_one(manifest, row_id)
+        out, rc = heal_one(manifest, row_id, emit=emit)
         if rc == 3:
             out = dict(out)
             out["skipped"] = "already satisfied on its " \
@@ -223,7 +275,9 @@ def heal_all(manifest):
         elif rc != 0:
             worst = 1
         results.append(out)
-    print(json.dumps({
+        if emit is not None:
+            emit({"streamEvent": "result", "result": out})
+    return {
         "tool": "omarchy-preflight",
         "plugin": lib.PLUGIN_ID,
         "kind": "heal-all",
@@ -232,26 +286,43 @@ def heal_all(manifest):
                    if r.get("healed")],
         "results": results,
         "ts": lib.now_iso(),
-    }, indent=1))
-    return worst
+    }, worst
+
+
+def emit_event(obj):
+    print(json.dumps(obj), flush=True)
 
 
 def main(argv):
-    args = argv[1:]
+    stream = "--stream" in argv
+    args = [a for a in argv[1:] if a != "--stream"]
+    emit = emit_event if stream else None
     try:
         manifest, _source = lib.load_manifest()
     except lib.ManifestError as exc:
         print(json.dumps({"error": str(exc)}))
         return 2
     if args == ["--all-platform"]:
-        return heal_all(manifest)
+        summary, rc = heal_all(manifest, emit=emit)
+        if stream:
+            summary = dict(summary)
+            summary["streamed"] = True
+            emit_event(summary)
+        else:
+            print(json.dumps(summary, indent=1))
+        return rc
     if len(args) != 1:
         print(json.dumps({
             "error": "usage: preflight-heal <row-id> | "
-                     "--all-platform"}))
+                     "--all-platform [--stream]"}))
         return 2
-    out, rc = heal_one(manifest, args[0])
-    print(json.dumps(out, indent=1))
+    out, rc = heal_one(manifest, args[0], emit=emit)
+    if stream:
+        out = dict(out)
+        out["streamed"] = True
+        emit_event(out)
+    else:
+        print(json.dumps(out, indent=1))
     return rc
 
 

@@ -45,6 +45,25 @@ CLI's sensitive class (SOM-DOC-11051), refused there without
 its human-present discipline; the panel offers no agent path
 of its own.
 
+## The active log (v0.4.5)
+
+Remedies and heals run streamed. The panel invokes the
+verbs with `--stream`: the act's stdout/stderr arrive line
+by line (NDJSON events over the same verbs) and land in the
+panel's **Log tab** as they happen — the running act's live
+output at the top, the panel's run log behind it, and one
+receipt line per act as it completes or fails. The re-grade
+happens when the act's process **exits**, never when a
+launcher spawns, and a second press while an act runs is
+refused in the log, not queued. Routing is per class:
+non-sudo remedies run their argv directly in the panel —
+the pinned Chrome's `npx` remedy first, it never needed a
+terminal — while the sudo class (the pacman installs) keeps
+its terminal route for the prompt, stated in the log: the
+spawn is shown, completion is verified by the re-grade
+after the terminal work, and a spawn that itself fails is
+named in the log and on the row.
+
 ## Healing (the platform only, v0.4.0; one toolchain exception, v0.4.3)
 
 A heal is computed, not declared. Each graded row carries a
@@ -118,6 +137,24 @@ toolchain row heals first) — never a silent chain. The
 pattern is the general one (a plugin declares internal
 installs; Preflight grades them from the plugin's probe);
 forma's two are the only instances built.
+
+The third boundary (v0.4.5, founder box evidence) is
+**surface-critical**: a heal never acts on Preflight's
+own plugin, or on the container hosting the panel. Both
+acts replace the installed tree and rescan + re-enable
+the plugin, and the shell's reload closes the pressing
+surface mid-heal — the founder's 2026-12-03 report: "i
+click heal and it closes." Those rows carry `healBlocked`
+instead of an offer — `self-reload` for Preflight's own
+rows, `host-reload` for the container's update route —
+naming the gate and the alternative route (Preflight's
+State-tab Update button; the container's own surface or
+`somacomarchy update somacomarchy.container`), and
+Heal-all, which attempts only rows carrying a
+`healAction`, never attempts them. The container's
+install and plain-enable routes, which cannot fire
+while it hosts the panel, stay offered, as do every
+other plugin's heals.
 
 ## The checklist is data
 
