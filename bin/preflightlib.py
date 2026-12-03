@@ -519,20 +519,51 @@ class Ctx:
         return self._shell_json
 
     def shell_enabled(self, pid):
+        """True/False per the shell's own enablement record;
+        None when shell.json cannot answer (see
+        shell_enabled_why). The shell's rule, recorded
+        READ-IN-SOURCE in the tessera probe (INFOMARCHY-HOOKS
+        §4.2): the id appears in shell.json plugins[] and not
+        in disabledPlugins[]. plugins[] entries are id strings
+        or objects carrying an id; the id never appears as a
+        dict key, so the pre-v0.2.5 key-walk graded every
+        enabled plugin disabled — including this panel grading
+        itself while it ran (device run, 2026-12-02 23:39 PT).
+        A shell.json with no plugins list cannot answer, so
+        that absence is None: the state is never guessed from
+        the file's other keys, and never graded MISSING on a
+        guessed source."""
+        value, _why = self._shell_enabled(pid)
+        return value
+
+    def shell_enabled_why(self, pid):
+        """Why shell_enabled could not answer, for the row's
+        detail line; None when it could."""
+        value, why = self._shell_enabled(pid)
+        return None if value is not None else why
+
+    def _shell_enabled(self, pid):
         data = self.shell_json()
-        if not isinstance(data, (dict, list)):
+        if not isinstance(data, dict):
+            return None, "shell.json is absent or unreadable"
+        plugins = data.get("plugins")
+        if not isinstance(plugins, list):
+            return None, "shell.json records no plugins list"
+
+        def entry_id(entry):
+            if isinstance(entry, str):
+                return entry
+            if isinstance(entry, dict):
+                return entry.get("id")
             return None
 
-        def walk(node):
-            if isinstance(node, dict):
-                if pid in node:
-                    return True
-                return any(walk(v) for v in node.values())
-            if isinstance(node, list):
-                return any(walk(v) for v in node)
-            return False
-
-        return walk(data)
+        if not any(entry_id(e) == pid for e in plugins):
+            return False, None
+        disabled = data.get("disabledPlugins")
+        if isinstance(disabled, list) and any(
+                entry_id(e) == pid for e in disabled):
+            return False, None
+        return True, None
 
     def fleet_index(self):
         """(entries, origin-label) — the manager's fetched index
@@ -795,7 +826,7 @@ def probe_fleet_index(item, ctx):
 
 
 def probe_fleet_plugins(item, ctx):
-    entries, _origin = ctx.fleet_index()
+    entries, origin = ctx.fleet_index()
     if not entries:
         return []
     out = []
@@ -872,8 +903,12 @@ def probe_fleet_plugins(item, ctx):
         drift_remedy = "Use the plugin's own Update button or " \
                        "the manager to close version drift " \
                        "(SOM-DOC-11016)." if has_drift else ""
-        src = "installed manifest + shell.json enabled keys " \
-              "(SOM-DOC-11027)"
+        src = "installed manifest (version authority) + " \
+              "shell.json plugins[] minus disabledPlugins[] " \
+              "(the shell's enablement rule, recorded in the " \
+              "tessera probe; SOM-DOC-11027)"
+        if origin:
+            src += "; versions graded against %s" % origin
         if en is True:
             out.append(result(gen, "PASS",
                               "installed %s, enabled%s"
@@ -882,8 +917,9 @@ def probe_fleet_plugins(item, ctx):
         elif en is False:
             out.append(result(
                 gen, "MISSING",
-                "installed %s but not enabled in shell.json%s"
-                % (got_ver, drift),
+                "installed %s but not enabled: the id is not "
+                "in shell.json plugins[], or it is in "
+                "disabledPlugins[]%s" % (got_ver, drift),
                 remedy="Run: omarchy plugin enable %s (the "
                        "manager's install path runs rescanPlugins "
                        "first, SOM-DOC-11027)." % pid,
@@ -891,9 +927,10 @@ def probe_fleet_plugins(item, ctx):
         else:
             out.append(result(
                 gen, "UNKNOWN",
-                "installed %s; shell.json could not be read, so "
-                "the enabled state is not graded%s"
-                % (got_ver, drift), remedy="", source=src))
+                "installed %s; %s, so the enabled state is "
+                "not graded%s"
+                % (got_ver, ctx.shell_enabled_why(pid), drift),
+                remedy="", source=src))
     return out
 
 

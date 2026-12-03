@@ -77,12 +77,13 @@ mkplugin somacomarchy.manager 0.1.0
 mkplugin somacomarchy.anime 0.1.0
 mkplugin nixfred.infomarchy 1.5.2
 cat > "$H/.config/omarchy/shell.json" << 'JSON'
-{"shell": {"panels": {
-  "somacomarchy.tessera": {}, "somacomarchy.removeyourdata": {},
-  "somacomarchy.conversation": {}, "somacomarchy.imbuuid-mem": {},
-  "somacomarchy.forma": {}, "somacomarchy.manager": {},
-  "somacomarchy.anime": {}, "nixfred.infomarchy": {}
-}}}
+{"plugins": [
+  "somacomarchy.tessera", {"id": "somacomarchy.removeyourdata"},
+  {"id": "somacomarchy.conversation", "version": "0.0.9"},
+  "somacomarchy.imbuuid-mem", {"id": "somacomarchy.forma"},
+  "somacomarchy.manager", "somacomarchy.anime",
+  {"id": "nixfred.infomarchy"}
+], "disabledPlugins": []}
 JSON
 
 echo 18765 > "$H/.local/state/omarchy/tessera/port"

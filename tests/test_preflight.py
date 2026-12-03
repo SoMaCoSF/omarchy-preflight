@@ -48,6 +48,15 @@ Coverage:
     then manifest order) and carries the floated count;
     the saved run keeps manifest order; at zero floated
     rows the order is untouched and the count is 0.
+  - fleet enablement rule (v0.2.5): the fleet rows grade
+    enablement by the shell's own record (shell.json
+    plugins[] minus disabledPlugins[], the rule recorded
+    in the tessera probe), the installed version from the
+    plugin dir's manifest only (a stale version stamped
+    in a shell.json entry never surfaces), and a shell.json
+    that cannot answer grades UNKNOWN with the reason,
+    never MISSING. The fake-box fixture's shell.json is
+    written in the shell's real shape.
 """
 
 import hashlib
@@ -218,17 +227,29 @@ def build_fixture(root):
     mkplugin("somacomarchy.manager", "0.1.0")
     mkplugin("somacomarchy.anime", "0.1.0")
     mkplugin("nixfred.infomarchy", "1.5.2")
+    # shell.json in the shell's real shape (the tessera probe's
+    # rule, INFOMARCHY-HOOKS §4.2): enablement is membership in
+    # plugins[] minus disabledPlugins[]; entries are id strings
+    # or objects carrying an id. The pre-v0.2.5 fixture wrote
+    # the ids as dict keys under shell.panels — a shape the
+    # shell never writes, which is why the suite stayed green
+    # while the box graded every enabled plugin MISSING. The
+    # conversation entry object carries a stale add-time
+    # version on purpose: entry metadata is never the version
+    # authority, the plugin dir's manifest is.
     with open(os.path.join(home, ".config/omarchy/shell.json"),
               "w") as fh:
-        fh.write('{"shell": {"panels": {'
-                 '"somacomarchy.tessera": {}, '
-                 '"somacomarchy.removeyourdata": {}, '
-                 '"somacomarchy.conversation": {}, '
-                 '"somacomarchy.imbuuid-mem": {}, '
-                 '"somacomarchy.forma": {}, '
-                 '"somacomarchy.manager": {}, '
-                 '"somacomarchy.anime": {}, '
-                 '"nixfred.infomarchy": {}}}}')
+        fh.write('{"plugins": ['
+                 '"somacomarchy.tessera", '
+                 '{"id": "somacomarchy.removeyourdata"}, '
+                 '{"id": "somacomarchy.conversation", '
+                 '"version": "0.0.9"}, '
+                 '"somacomarchy.imbuuid-mem", '
+                 '{"id": "somacomarchy.forma"}, '
+                 '"somacomarchy.manager", '
+                 '"somacomarchy.anime", '
+                 '{"id": "nixfred.infomarchy"}], '
+                 '"disabledPlugins": []}')
 
     with open(os.path.join(home, ".local/state/omarchy/tessera/"
                            "port"), "w") as fh:
@@ -341,12 +362,16 @@ REMEDY_IDS = {
     "forma-install", "forma-mcp", "state-root",
     "captures-folder", "ryd-dashboard", "forma-server",
 }
-# sha256 of the v0.1.1 seed in the seed's own canonical form
-# (sorted keys, compact separators, ensure_ascii off) — the
-# v0.2.0 seed with remedyAction stripped must reproduce it,
-# proving the new field is additive only.
-SEED_V011_DIGEST = "3b3b879fbc8a7d1c35090a1b2516aa487062aba3" \
-                   "bfbea52f36c2981e39348aae"
+# sha256 of the seed in the seed's own canonical form
+# (sorted keys, compact separators, ensure_ascii off) with
+# remedyAction stripped — the stripped seed must reproduce
+# it, proving the remedyAction field is additive only. The
+# baseline was the v0.1.1 seed (3b3b879f…) through v0.2.4;
+# v0.2.5 changed two items' source text (the fleet
+# enablement rule), so the baseline is re-pinned here at
+# the v0.2.5 bytes and the additive claim runs from them.
+SEED_V011_DIGEST = "0e615c0030c42af28889d11c4d4c41533f924ba3" \
+                   "7b16751335b7c2e2be41d1ff"
 
 
 class TestRemedyShape(unittest.TestCase):
@@ -447,6 +472,122 @@ class TestFixtureRun(FixtureCase):
         self.assertIn("--source somacomarchy.preflight", text)
         self.assertIn('"surface": "preflight"', text
                       .replace('\\"', '"'))
+
+
+class TestFleetEnablementRule(unittest.TestCase):
+    """v0.2.5 regression (device run 2026-12-02 23:39 PT): the
+    fleet rows grade enablement by the shell's own rule —
+    shell.json plugins[] minus disabledPlugins[] — the
+    installed version from the plugin dir's manifest only,
+    and a shell.json that cannot answer grades UNKNOWN, never
+    MISSING. The pre-fix key-walk graded ten running plugins
+    MISSING, this panel among them, because the id never
+    appears as a dict key in the shell's real shape."""
+
+    PID = "somacomarchy.conversation"
+
+    def box(self, shell_json_text, manifest_version="0.4.3",
+            index_version="0.4.3"):
+        root = tempfile.mkdtemp(prefix="preflight-fleet-")
+        self.addCleanup(shutil.rmtree, root, True)
+        home = os.path.join(root, "home")
+        pdir = os.path.join(home, ".config", "omarchy",
+                            "plugins", self.PID)
+        os.makedirs(pdir)
+        with open(os.path.join(pdir, "manifest.json"),
+                  "w") as fh:
+            json.dump({"id": self.PID,
+                       "version": manifest_version}, fh)
+        if shell_json_text is not None:
+            with open(os.path.join(home, ".config", "omarchy",
+                                   "shell.json"), "w") as fh:
+                fh.write(shell_json_text)
+        mgr = os.path.join(root, "manager")
+        os.makedirs(os.path.join(mgr, "repo"))
+        with open(os.path.join(mgr, "repo", "fleet.json"),
+                  "w") as fh:
+            json.dump([{"id": self.PID, "name": "Conversation",
+                        "version": index_version,
+                        "repo": "https://example.invalid/x"}], fh)
+        return {"HOME": home,
+                "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+                "XDG_STATE_HOME": os.path.join(home, ".local",
+                                               "state"),
+                "MANAGER_STATE_DIR": mgr}
+
+    def grade(self, env):
+        old = dict(os.environ)
+        os.environ.update(env)
+        try:
+            rows = lib.probe_fleet_plugins(
+                {"id": "fleet-plugins"}, lib.Ctx())
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        mine = [r for r in rows
+                if r["id"] == "fleet-plugins:%s" % self.PID]
+        self.assertEqual(len(mine), 1)
+        return mine[0]
+
+    def test_enabled_in_fact_object_entry(self):
+        # The device case: enabled in fact (in plugins[]),
+        # absent as a dict key anywhere in shell.json. The
+        # entry object also carries a stale add-time version:
+        # it must not surface as the installed version.
+        row = self.grade(self.box(
+            '{"plugins": [{"id": "%s", "version": "0.0.9"}], '
+            '"disabledPlugins": []}' % self.PID))
+        self.assertEqual(row["grade"], "PASS")
+        self.assertIn("installed 0.4.3, enabled", row["detail"])
+        self.assertNotIn("0.0.9", row["detail"])
+
+    def test_enabled_string_entry(self):
+        row = self.grade(self.box(
+            '{"plugins": ["%s"]}' % self.PID))
+        self.assertEqual(row["grade"], "PASS")
+
+    def test_shell_json_absent_grades_unknown(self):
+        row = self.grade(self.box(None))
+        self.assertEqual(row["grade"], "UNKNOWN")
+        self.assertIn("absent or unreadable", row["detail"])
+
+    def test_shell_json_without_plugins_list_grades_unknown(self):
+        # The fictional shape the old fixture (and the old
+        # probe) trusted: ids as dict keys. It cannot answer
+        # under the shell's rule, so UNKNOWN with the reason —
+        # never MISSING on a guessed source.
+        row = self.grade(self.box(
+            '{"shell": {"panels": {"%s": {}}}}' % self.PID))
+        self.assertEqual(row["grade"], "UNKNOWN")
+        self.assertIn("no plugins list", row["detail"])
+
+    def test_genuinely_disabled_absent_from_plugins(self):
+        row = self.grade(self.box(
+            '{"plugins": ["somacomarchy.tessera"], '
+            '"disabledPlugins": []}'))
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertIn("not enabled", row["detail"])
+
+    def test_genuinely_disabled_in_disabled_plugins(self):
+        row = self.grade(self.box(
+            '{"plugins": ["%s"], "disabledPlugins": ["%s"]}'
+            % (self.PID, self.PID)))
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertIn("not enabled", row["detail"])
+
+    def test_stale_shell_version_manifest_wins(self):
+        # shell.json's entry claims 0.1.0 (stamped at first
+        # install); the manifest reads 0.4.3 and the index
+        # 0.4.2. The drift line must speak in manifest and
+        # index versions only.
+        row = self.grade(self.box(
+            '{"plugins": [{"id": "%s", "version": "0.1.0"}]}'
+            % self.PID, index_version="0.4.2"))
+        self.assertEqual(row["grade"], "PASS")
+        self.assertIn("installed 0.4.3", row["detail"])
+        self.assertIn("index claims 0.4.2", row["detail"])
+        self.assertNotIn("installed 0.1.0", row["detail"])
+        self.assertIn("manager's fetched index", row["source"])
 
 
 class TestSelection(FixtureCase):
@@ -631,7 +772,7 @@ class TestUpdateCheck(unittest.TestCase):
     def test_available_current_ahead_unknown(self):
         self.set_repo_version("0.3.0")
         self.assertEqual(self.check()["state"], "available")
-        self.set_repo_version("0.2.4")
+        self.set_repo_version("0.2.5")
         self.assertEqual(self.check()["state"], "current")
         self.set_repo_version("0.1.1")
         out = self.check()

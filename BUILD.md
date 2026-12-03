@@ -619,3 +619,94 @@ carries the one seat the context names).
   (v0.1.1) renders this map when a preflight instance is
   displayed, contexts as qualifiers. QML rendering remains
   UNVERIFIED until the box.
+
+## v0.2.5 — the fleet enablement probe grades from the shell's own record (2026-12-02)
+
+Device evidence: a fresh run on OMEN-02 (2026-12-02 23:39 PT)
+reported ten fleet plugins MISSING, each "installed <v> but
+not enabled in shell.json" — including this panel grading
+itself while it ran the check, and the run's header still
+counted them against READY. Every one of those panels opens
+and runs on the box. The probe was wrong, not the box.
+
+Diagnosis, from the trees:
+
+- What the probe read: `Ctx.shell_enabled` walked shell.json
+  for the plugin id appearing as a **dict key** anywhere in
+  the file, and absence graded False → MISSING. That shape
+  came from managerlib (SOM-DOC-11027), whose own
+  `shell_enabled` returns None on absence ("does not guess")
+  and whose fleet rows never let the enabled flag decide a
+  state — states there are computed from bytes (installed
+  manifest vs repo clone manifest). The preflight copy kept
+  the walk, flipped absence to False, and made it a MISSING
+  gate.
+- What the truth is: the shell's enablement record is
+  `plugins[]` membership minus `disabledPlugins[]` — the
+  rule recorded READ-IN-SOURCE in the tessera probe
+  (INFOMARCHY-HOOKS §4.2), where entries are id strings or
+  objects carrying an `id`. The id never appears as a dict
+  key in that shape, so the walk answered False for every
+  installed plugin on a real box.
+- Why the suite never caught it: the fake-box fixture wrote
+  shell.json in the walk's fictional shape
+  (`{"shell": {"panels": {<id>: {}, …}}}`), so the tests
+  proved the fiction, not the shell. The fixture (the Python
+  builder, tests/run-fixture.sh, and the design-source
+  skill's fixture) now writes the shell's real shape.
+- The version half: the installed version was already read
+  from the plugin dir's own manifest.json, and stays the
+  only authority. shell.json is never a version source:
+  entry objects are read for their id alone, so any
+  add-time metadata an entry carries (a first-install
+  version stamp is the ghost shape) cannot surface — a
+  regression fixture pins a stale entry version beside a
+  newer manifest, and the manifest wins, in the grade and
+  in the drift line.
+
+The fix (bin/preflightlib.py, and the identical rule in the
+design source, custom-skills/omarchy-preflight — parity is a
+suite assertion, so the two move together):
+
+- `shell_enabled` implements the plugins[] rule (string and
+  object entries, via the tessera probe's entryId shape).
+  shell.json unreadable → None; shell.json readable but
+  recording no plugins list → None, with the reason carried
+  by `shell_enabled_why` into the row's detail. UNKNOWN is
+  the only grade an unanswerable source can produce — never
+  MISSING on a guessed source.
+- A plugin absent from plugins[], or present in
+  disabledPlugins[], grades MISSING as before, with the
+  detail naming the rule it failed.
+- Drift keeps grading installed-manifest vs the fleet
+  index; the rows' source line now names the index copy's
+  provenance (the manager's fetched copy, or its bundled
+  seed labeled as a seed).
+- checks.json: the shell-json and fleet-plugins items'
+  source text now states the plugins[] rule. The remedy-
+  action digest in the suite is re-pinned at the v0.2.5
+  bytes for exactly this text change (recorded in the
+  test's comment; the additive-only claim runs from them).
+
+Suite: 37 tests green on the final bytes (30 baseline + 7
+new in TestFleetEnablementRule: enabled-in-fact via object
+and string entries, shell.json absent → UNKNOWN, the old
+key shape → UNKNOWN with the reason, genuinely disabled
+both ways → MISSING, stale entry version vs manifest).
+Both fixture scripts (plugin + skill) grade the fake box
+clean under the real shape: PASS 45 · MISSING 0 · OPTIONAL 1
+· UNKNOWN 0 · MANUAL 6. One intermediate suite run showed a
+single failure whose name scrolled past uncaptured; it did
+not reproduce in the two full runs that followed and is
+recorded here rather than smoothed over. QML untouched;
+rendering grade unchanged (UNVERIFIED until the box).
+
+What the founder's next run should show instead: the ten
+fleet rows PASS as "installed <manifest version>, enabled"
+where the box's enablement record carries them — and where
+a manifest is genuinely behind the index (the run's
+conversation row read 0.1.0 against index 0.4.2), the row
+now says so as PASS-with-drift plus the Update remedy,
+instead of burying the drift inside a false MISSING. The
+MISSING count drops to the genuinely missing required
+items only.
