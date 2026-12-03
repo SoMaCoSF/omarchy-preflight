@@ -60,3 +60,25 @@ act — executed by `bin/preflight-remedy` from the manifest
 declaration alone, re-graded before and after, and receipted.
 The distinction is the discipline: the checker reports; only
 a declared action, deliberately tapped, acts.
+
+## Plugin note (v0.4.7 — not part of the excerpt above)
+
+The forma internal-install rows (the engine, the geometry
+bridge, and forma-mcp) grade the install **state machine**
+forma's own probe reports — absent / installing / installed /
+failed, each with its own timestamp and, for a failure, the
+record's error line — instead of a standing this checker
+re-derives. Two reading rules come with it:
+
+- Read INSTALLING as an act in flight. It is its own grade
+  word, neither a pass nor a miss: the install began when the
+  row says it began, and the row offers no remedy of any kind
+  while it runs — offering Install during an install is the
+  blind act the state replaces. The claim is freshness-bound:
+  an in-flight marker older than an hour, or one carrying no
+  readable start, reads UNKNOWN with its age stated, never as
+  a current in-flight claim.
+- Read a failed install as MISSING with the failure record's
+  error quoted verbatim in the detail. The remedy is the same
+  install verb run again — a failed build is the absence it
+  explains, with the reason attached.

@@ -114,7 +114,8 @@ Item {
         text: "Preflight — the box checker: what this machine "
           + "has, what it lacks, and the remedy for every miss, "
           + "graded PASS / MISSING / OPTIONAL / UNKNOWN / "
-          + "MANUAL. The checker is read-only toward the box."
+          + "INSTALLING / MANUAL. The checker is read-only "
+          + "toward the box."
         readOnly: true
         selectByMouse: true
         color: Color.foreground
@@ -150,6 +151,8 @@ Item {
                  + String(lastRun.counts.OPTIONAL || 0)
                  + " · UNKNOWN "
                  + String(lastRun.counts.UNKNOWN || 0)
+                 + " · INSTALLING "
+                 + String(lastRun.counts.INSTALLING || 0)
                  + " · MANUAL "
                  + String(lastRun.counts.MANUAL || 0)
                : "")

@@ -196,6 +196,43 @@ On the panel's face the kit reads as one set — Core
 CLI tools and the toolchain rows, each CLI with its
 state, and a missing one naming what it blocks.
 
+## Forma install states (v0.4.7)
+
+The v0.4.4 requirement rows graded forma's internal
+installs from forma's own probe — but only the
+standing (installed, at which pin). Forma's probe
+now states each install as data, and the rows grade
+the whole state machine:
+
+- **installed** at the pin → PASS, the version and
+  pin stated, as before.
+- **installing** → the row grades INSTALLING, its
+  own word: neither PASS nor MISSING, and it offers
+  no remedy of any kind — no prose, no action, no
+  heal — while the build runs. The marker's age
+  bounds the claim: past an hour, or with no readable
+  start, the row grades UNKNOWN with the age stated
+  instead of presenting a stale in-flight claim as
+  current.
+- **failed** → MISSING, with the failure record's
+  error line quoted verbatim in the detail. The heal
+  offers forma's own install verb again, like an
+  absence — blocked by the toolchain row the same
+  way, with the order stated.
+- **absent** → MISSING, as before.
+
+forma-mcp joins the probe grading: one cargo build
+produces forma, forma-mcp and forma-server together,
+so forma-mcp's standing is the engine install's
+standing, read from the same install block — the row
+no longer tests the binary's presence itself. The
+forma-server row is unchanged: a service state, not
+an install state, graded by its own live check. The
+pattern stays the recorded one — a plugin declares
+internal installs; Preflight grades them from the
+plugin's probe — and forma's three rows are its only
+instances.
+
 ## The checklist is data
 
 `checks.json` in this tree is the **seed manifest**: every check

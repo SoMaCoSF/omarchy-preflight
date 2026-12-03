@@ -126,7 +126,8 @@ PLUGIN_NAME = "Preflight"
 REPO_URL = "https://github.com/SoMaCoSF/omarchy-preflight"
 SURFACE = "preflight"
 
-GRADES = ("PASS", "MISSING", "OPTIONAL", "UNKNOWN", "MANUAL")
+GRADES = ("PASS", "MISSING", "OPTIONAL", "UNKNOWN",
+          "INSTALLING", "MANUAL")
 PROBE_KINDS = (
     "which", "which-all", "cmd", "json-file", "python-module",
     "file", "dir", "tcp", "manual",
@@ -721,8 +722,13 @@ class Ctx:
         pinCurrent / version) and its kernel block (the
         geometry lane's standing) are what the forma
         requirement rows grade from, never files this
-        checker reads itself. why names why the probe
-        could not answer when data is None."""
+        checker reads itself. v0.4.7: each block also
+        carries the install STATE as data (state in
+        absent / installing / installed / failed, with
+        since and the failure record's error), and the
+        rows grade the state machine, not just the
+        standing. why names why the probe could not
+        answer when data is None."""
         if self._forma_probe is ...:
             verb = os.path.join(plugins_dir(),
                                 "somacomarchy.forma", "bin",
@@ -1917,40 +1923,136 @@ def _pin7(pin):
     return str(pin)[:7] if pin else "?"
 
 
+# The freshness a live install marker is graded on
+# (v0.4.7): forma's probe reports facts only — a marker
+# reads "installing" however old it is, and staleness
+# grading is the consumer's (the probe's own comment).
+# A cargo build of either forma install is a
+# minutes-long act (the kernel bridge's build measured
+# 3m06s on the harvest VM); an hour is the generous
+# bound past which a marker alone no longer proves a
+# build is still running, and the row grades UNKNOWN
+# with the marker's age stated instead of presenting
+# a stale in-flight claim as current.
+INSTALLING_FRESH_SECONDS = 3600
+
+
+def _parse_probe_ts(value):
+    """An ISO-8601 timestamp from a probe block as an
+    aware datetime, or None when it cannot be read.
+    The forma verbs write UTC stamps (…Z); a stamp
+    without an offset is read as UTC."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        stamp = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=datetime.timezone.utc)
+    return stamp
+
+
+def _age_text(seconds):
+    """A duration in the words the rows state ages in:
+    minutes under the hour, hours and minutes under
+    two days, days beyond."""
+    seconds = max(0, int(seconds))
+    if seconds < 90:
+        return "under a minute"
+    minutes = seconds // 60
+    if minutes < 60:
+        return "%d min" % minutes
+    hours, rem = divmod(minutes, 60)
+    if hours < 48:
+        return "%d h %d min" % (hours, rem) if rem \
+            else "%d h" % hours
+    return "%d d" % (hours // 24)
+
+
 def probe_forma_probe(item, ctx):
     """A forma internal install, graded as a machine
-    requirement (v0.4.4, founder order: a panel's internal
-    installs are handled by Preflight like the toolchain).
-    The item's probe.surface names the install — "engine"
-    (bin/forma-install's build) or "geometry" (the kernel
-    lane's bridge, bin/forma-kernel-install) — and the
-    grade comes from FORMA'S OWN PROBE: bin/forma-probe
-    in the installed forma tree is run and its install /
-    kernel block read (installed, pin vs the pinTarget
-    the probe itself targets, pinCurrent, version /
-    crateVersion). Presence is never re-derived from
-    files here — the pre-v0.4.4 engine row read
-    install.json itself and graded OPTIONAL; that
-    grading is superseded. The kernel block's standing
-    is receipt + bridge binary as the probe reads them,
-    and the receipt behind it is written by
-    bin/forma-kernel-install only after its unit-box
-    smoke derives a unit box to volume 1.0, so an
-    installed grade carries the smoke's verdict with it
-    — a one-shot derivation lane is not polled live.
+    requirement (v0.4.4, founder order: a panel's
+    internal installs are handled by Preflight like
+    the toolchain; v0.4.7: the full install state
+    machine, and forma-mcp joins the probe grading).
+    The item's probe.surface names the install —
+    "engine" (bin/forma-install's build) or "geometry"
+    (the kernel lane's bridge, bin/forma-kernel-install)
+    — and probe.product, when present, names the one
+    product of that build the row speaks for (forma-mcp,
+    which the engine build produces alongside forma and
+    forma-server). The grade comes from FORMA'S OWN
+    PROBE: bin/forma-probe in the installed forma tree
+    is run and its install / kernel block read.
+    Presence is never re-derived from files here — the
+    pre-v0.4.4 engine row read install.json itself and
+    graded OPTIONAL, and the pre-v0.4.7 forma-mcp row
+    tested the binary's presence itself; both gradings
+    are superseded (their probe kinds stay registered
+    for operator overrides written against them). The
+    kernel block's standing is receipt + bridge binary
+    as the probe reads them, and the receipt behind it
+    is written by bin/forma-kernel-install only after
+    its unit-box smoke derives a unit box to volume
+    1.0, so an installed grade carries the smoke's
+    verdict with it — a one-shot derivation lane is not
+    polled live.
 
-    Grades: present at the pin -> PASS with the version
-    and pin stated; not installed -> MISSING (state
-    "absent"); installed at another pin -> MISSING
-    (state "stale-pin"). The forma plugin itself absent
-    grades OPTIONAL — the fleet rows own the plugin's
-    installation; the requirement binds when the panel
-    is part of the stack. A probe that cannot answer
-    grades UNKNOWN with the reason."""
+    Since forma v0.4.7 the block carries the install
+    STATE as data — state in absent / installing /
+    installed / failed, since (the state's own
+    timestamp), error (the failure record's line) —
+    and the row grades the state:
+
+    - installed at the pinTarget the probe itself
+      targets -> PASS with the version and pin stated
+      (state "present"); installed at another pin ->
+      MISSING (state "stale-pin", both pins named).
+    - installing -> the INSTALLING grade: its own
+      word, neither PASS nor MISSING — an act is in
+      flight, so the row offers NO remedy of any kind
+      (no remedy text, no remedyAction, no heal offer
+      or block): offering Install during an install is
+      the blind act this state replaces. The claim is
+      bounded by the marker's freshness
+      (INSTALLING_FRESH_SECONDS): a marker older than
+      the bound, or carrying no readable start, grades
+      UNKNOWN with the age stated — the probe reports
+      a marker as installing however old it is, and
+      staleness grading is the consumer's, so a stale
+      in-flight claim is never presented as current.
+    - failed -> MISSING (state "failed"), the failure
+      record's error quoted verbatim in the detail;
+      the row heals like absent (the install verb runs
+      again).
+    - absent -> MISSING (state "absent"), the
+      dependent named.
+
+    A block from a pre-state probe answer (no state
+    field) derives its state from the standing it does
+    carry — installed, else absent — the facts the
+    v0.4.4 grading read. A state word this grading
+    does not know grades UNKNOWN, named. The forma
+    plugin itself absent grades OPTIONAL — the fleet
+    rows own the plugin's installation; the
+    requirement binds when the panel is part of the
+    stack. A probe that cannot answer grades UNKNOWN
+    with the reason."""
     surface = item["probe"].get("surface", "engine")
+    product = item["probe"].get("product")
     installed_plugin = os.path.isdir(os.path.join(
         plugins_dir(), "somacomarchy.forma"))
     if not installed_plugin:
+        if product:
+            return [result(
+                item, "OPTIONAL",
+                "the forma plugin is not installed, so "
+                "there is no %s to check" % product,
+                remedy="")]
         return [result(
             item, "OPTIONAL",
             "the forma plugin is not installed, so there "
@@ -1970,71 +2072,222 @@ def probe_forma_probe(item, ctx):
             "graded" % ("kernel" if surface == "geometry"
                         else "install"),
             remedy="")]
+
+    # Per-surface words: what the install is, the verb
+    # that builds it, the failure record behind the
+    # failed state, and the dependent that goes without
+    # it.
+    if surface == "geometry":
+        what = "the geometry bridge"
+        verb = "bin/forma-kernel-install"
+        record_name = "kernel-install-failed.json"
+        dependent = "the geometry lane (forma-run eval " \
+                    "--kernel) has no bridge to derive " \
+                    "through"
+    elif product:
+        what = product
+        verb = "bin/forma-install"
+        record_name = "install-failed.json"
+        dependent = None
+    else:
+        what = "the forma engine"
+        verb = "bin/forma-install"
+        record_name = "install-failed.json"
+        dependent = "the eval, geometry and blender " \
+                    "lanes have no engine to run"
+
+    def stamped(row, state):
+        row["state"] = state
+        return [row]
+
+    def no_remedy(row):
+        """An in-flight or ungraded row offers nothing:
+        no remedy text (the caller passes remedy="")
+        and no declared remedyAction rides it —
+        result() copies the item's by default."""
+        row["remedyAction"] = None
+        return row
+
+    state = block.get("state")
+    if state is None:
+        # A pre-state probe answer: derive the state
+        # from the standing it does carry.
+        state = "installed" if block.get("installed") \
+            else "absent"
+    since = block.get("since")
     pin = block.get("pin")
     target = block.get("pinTarget")
     built = block.get("builtAt")
     built_txt = ", built %s" % built if built else ""
-    if surface == "geometry":
-        if block.get("installed") and block.get("pinCurrent"):
-            row = result(
-                item, "PASS",
-                "OpenGeometry %s bridge standing at pin "
-                "%s (target %s)%s — receipt + bridge "
-                "binary per bin/forma-probe; the receipt "
-                "is written only after the install verb's "
-                "unit-box smoke derives a unit box to "
-                "volume 1.0"
-                % (block.get("crateVersion") or
-                   "version unreported",
-                   _pin7(pin), _pin7(target), built_txt),
-                remedy="")
-            row["state"] = "present"
-            return [row]
-        if block.get("installed"):
-            row = result(
-                item, "MISSING",
-                "the geometry bridge stands at pin %s; "
-                "the fleet pin is %s — the geometry lane "
-                "derives through a build the fleet did "
-                "not pin" % (_pin7(pin), _pin7(target)))
-            row["state"] = "stale-pin"
-            return [row]
-        row = result(
-            item, "MISSING",
-            "the geometry bridge is not installed "
-            "(bin/forma-probe: kernel.installed is "
-            "false) — the geometry lane (forma-run eval "
-            "--kernel) has no bridge to derive through")
-        row["state"] = "absent"
-        return [row]
-    if block.get("installed") and block.get("pinCurrent"):
-        row = result(
-            item, "PASS",
-            "forma %s standing at pin %s (target "
-            "%s)%s, per bin/forma-probe"
-            % (block.get("version") or
-               "version unreported",
-               _pin7(pin), _pin7(target), built_txt),
-            remedy="")
-        row["state"] = "present"
-        return [row]
-    if block.get("installed"):
-        row = result(
-            item, "MISSING",
-            "the forma engine stands at pin %s; the "
-            "fleet pin is %s — the eval, geometry and blender "
-            "lanes run a build the fleet did not pin"
-            % (_pin7(pin), _pin7(target)))
-        row["state"] = "stale-pin"
-        return [row]
-    row = result(
-        item, "MISSING",
-        "the forma engine is not installed "
-        "(bin/forma-probe: install.installed is false) "
-        "— the eval, geometry and blender lanes have "
-        "no engine to run")
-    row["state"] = "absent"
-    return [row]
+
+    if state == "installing":
+        stamp = _parse_probe_ts(since)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        age = None if stamp is None else \
+            (now - stamp).total_seconds()
+        if age is None:
+            return stamped(no_remedy(result(
+                item, "UNKNOWN",
+                "%s reads installing, but its in-flight "
+                "marker carries no readable start time, "
+                "so the read's freshness cannot be "
+                "established and the standing is not "
+                "graded as current (bin/forma-probe)"
+                % what, remedy="")), "installing")
+        if age > INSTALLING_FRESH_SECONDS:
+            return stamped(no_remedy(result(
+                item, "UNKNOWN",
+                "%s reads installing since %s — %s ago, "
+                "past the %s a live build is graded on; "
+                "a marker alone cannot prove the build "
+                "is still running, so the standing is "
+                "not graded as current (bin/forma-probe "
+                "reports the marker's facts; staleness "
+                "is graded here)"
+                % (what, since, _age_text(age),
+                   _age_text(INSTALLING_FRESH_SECONDS)),
+                remedy="")), "installing")
+        return stamped(no_remedy(result(
+            item, "INSTALLING",
+            "%s is installing — %s began %s (%s ago) "
+            "and its in-flight marker stands, per "
+            "bin/forma-probe; the row grades when the "
+            "build lands or fails, and no remedy is "
+            "offered while it runs"
+            % (what, verb, since, _age_text(age)),
+            remedy="")), "installing")
+
+    if state == "failed":
+        error = block.get("error")
+        err_txt = error if isinstance(error, str) \
+            and error else "the record carries no error " \
+                           "line"
+        at_txt = " at %s" % since if since else ""
+        if surface == "geometry":
+            detail = "the geometry bridge install " \
+                     "failed%s: %s — the failure record " \
+                     "(%s) per bin/forma-probe; %s" \
+                     % (at_txt, err_txt, record_name,
+                        dependent)
+        elif product:
+            detail = "%s is not built: the engine " \
+                     "install failed%s: %s — the failure " \
+                     "record (%s) per bin/forma-probe; " \
+                     "one cargo build produces forma, " \
+                     "forma-mcp and forma-server together" \
+                     % (product, at_txt, err_txt,
+                        record_name)
+        else:
+            detail = "the forma engine install " \
+                     "failed%s: %s — the failure record " \
+                     "(%s) per bin/forma-probe; %s" \
+                     % (at_txt, err_txt, record_name,
+                        dependent)
+        row = result(item, "MISSING", detail)
+        if product:
+            row["remedy"] = "Open the forma panel and " \
+                            "press Install or Refresh " \
+                            "— the same forma-install " \
+                            "verb as this row's action; " \
+                            "the cargo build produces " \
+                            "forma, forma-mcp and " \
+                            "forma-server together."
+        return stamped(row, "failed")
+
+    if state == "installed":
+        if block.get("pinCurrent"):
+            if surface == "geometry":
+                row = result(
+                    item, "PASS",
+                    "OpenGeometry %s bridge standing at "
+                    "pin %s (target %s)%s — receipt + "
+                    "bridge binary per bin/forma-probe; "
+                    "the receipt is written only after "
+                    "the install verb's unit-box smoke "
+                    "derives a unit box to volume 1.0"
+                    % (block.get("crateVersion") or
+                       "version unreported",
+                       _pin7(pin), _pin7(target),
+                       built_txt),
+                    remedy="")
+            elif product:
+                row = result(
+                    item, "PASS",
+                    "%s stands with the engine build — "
+                    "forma %s at pin %s (target %s)%s, "
+                    "per bin/forma-probe; one cargo "
+                    "build produces forma, forma-mcp "
+                    "and forma-server together (stdio, "
+                    "4 tools: eval, inspect, tx, export)"
+                    % (product,
+                       block.get("version") or
+                       "version unreported",
+                       _pin7(pin), _pin7(target),
+                       built_txt),
+                    remedy="")
+            else:
+                row = result(
+                    item, "PASS",
+                    "forma %s standing at pin %s "
+                    "(target %s)%s, per bin/forma-probe"
+                    % (block.get("version") or
+                       "version unreported",
+                       _pin7(pin), _pin7(target),
+                       built_txt),
+                    remedy="")
+            return stamped(row, "present")
+        if surface == "geometry":
+            detail = "the geometry bridge stands at " \
+                     "pin %s; the fleet pin is %s — the " \
+                     "geometry lane derives through a " \
+                     "build the fleet did not pin" \
+                     % (_pin7(pin), _pin7(target))
+        elif product:
+            detail = "the engine build stands at pin " \
+                     "%s; the fleet pin is %s — %s rides " \
+                     "that build, so it runs a build the " \
+                     "fleet did not pin" \
+                     % (_pin7(pin), _pin7(target), product)
+        else:
+            detail = "the forma engine stands at pin " \
+                     "%s; the fleet pin is %s — the " \
+                     "eval, geometry and blender lanes " \
+                     "run a build the fleet did not pin" \
+                     % (_pin7(pin), _pin7(target))
+        return stamped(result(item, "MISSING", detail),
+                       "stale-pin")
+
+    if state == "absent":
+        if surface == "geometry":
+            detail = "the geometry bridge is not " \
+                     "installed (bin/forma-probe: " \
+                     "kernel state is absent) — %s" \
+                     % dependent
+        elif product:
+            detail = "the forma plugin is installed " \
+                     "but the engine is not built, so " \
+                     "%s is not built (bin/forma-probe: " \
+                     "install state is absent)" % product
+        else:
+            detail = "the forma engine is not " \
+                     "installed (bin/forma-probe: " \
+                     "install state is absent) — %s" \
+                     % dependent
+        row = result(item, "MISSING", detail)
+        if product:
+            row["remedy"] = "Open the forma panel and " \
+                            "press Install or Refresh; " \
+                            "the cargo build produces " \
+                            "forma, forma-mcp and " \
+                            "forma-server together."
+        return stamped(row, "absent")
+
+    return stamped(no_remedy(result(
+        item, "UNKNOWN",
+        "bin/forma-probe reports the %s install state "
+        "as \"%s\", a word this grading does not know "
+        "— the standing is not graded" % (what, state),
+        remedy="")), str(state))
 
 
 ALIAS_BEGIN = "# >>> somacomarchy aliases"
@@ -2114,6 +2367,16 @@ def probe_aliases_block(item, ctx):
 
 
 def probe_forma_mcp(item, ctx):
+    """The pre-v0.4.7 forma-mcp grading: the binary's
+    presence in the forma state dir, read by this
+    checker itself. Superseded for the seed row in
+    v0.4.7 — forma-mcp's standing IS the engine
+    install's standing (one cargo build produces
+    forma, forma-mcp and forma-server together), so
+    the seed item grades from bin/forma-probe's
+    install block through probe_forma_probe like the
+    engine row. The kind stays registered for operator
+    overrides written against it."""
     forma = path_tokens()["$FORMA_STATE"]
     fbin = os.path.join(forma, "bin", "forma-mcp")
     installed = os.path.isdir(os.path.join(plugins_dir(),
@@ -2781,6 +3044,20 @@ def persist_remedy(record):
 # shape when its probe can state them, not by new
 # machinery here.
 #
+# v0.4.7 completes the state machine the pattern
+# grades: forma's probe (v0.4.7 there) states each
+# internal install as data — absent / installing /
+# installed / failed, with since and the failure
+# record's error — and the rows grade the state, not
+# just the standing. Installing is its own grade
+# word (INSTALLING): an act in flight, carrying no
+# remedy of any kind — the heal table matches only
+# absent / stale-pin / failed, and heal_block the
+# same set, so an in-flight row can acquire neither
+# an offer nor a block. A marker past its freshness
+# bound grades UNKNOWN with its age stated. Failed
+# heals like absent: the install verb runs again.
+#
 # Offers are computed from the row's stamped `state` (the
 # probes stamp the machine-readable state they graded
 # from), never parsed out of detail text, and an offer
@@ -3015,8 +3292,15 @@ def heal_plan(row):
         # plugin's own probe. Both acts are cargo
         # builds: a missing toolchain blocks the offer
         # (heal_block names the block and the order on
-        # the row) — never a silent chain.
-        if state not in ("absent", "stale-pin"):
+        # the row) — never a silent chain. v0.4.7: the
+        # failed state heals like absent (the install
+        # verb runs again — a failed build is the
+        # absence it explains, with its error quoted on
+        # the row); the installing state matches
+        # nothing here or in heal_block, so an in-flight
+        # build carries no offer and no block — no
+        # remedy of any kind while it runs.
+        if state not in ("absent", "stale-pin", "failed"):
             return None
         if not _toolchain_working():
             return None
@@ -3155,7 +3439,8 @@ def heal_block(row):
     if rid not in ("forma-install",
                    "forma-geometry-bridge"):
         return None
-    if row.get("state") not in ("absent", "stale-pin"):
+    if row.get("state") not in ("absent", "stale-pin",
+                                "failed"):
         return None
     if _toolchain_working():
         return None

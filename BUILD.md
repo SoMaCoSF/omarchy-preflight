@@ -2075,3 +2075,127 @@ untracked in the tree, not this ship's: another
 crew's tests/test_harness_kit.py, landed mid-build —
 its two harness-driver failures are that crew's to
 answer.
+
+## v0.4.7 — forma's internal installs grade the full state machine (2026-12-03)
+
+Founder evidence (2026-12-03 ~05:58 PT): his Preflight
+Results still showed the forma rows graded the old way —
+"Forma engine install: the engine is not built yet" as
+OPTIONAL and forma-mcp as the run's one MISSING — from a
+run timestamped before the engine was installed on the
+box. The v0.4.4 rows graded only the standing forma's
+probe reported (installed, at which pin); the probe
+itself had since grown the install STATE as data
+(forma v0.4.7: `install` / `kernel` blocks carry state
+in absent / installing / installed / failed, with since
+and the failure record's error), and forma-mcp still
+graded from this checker's own read of the binary's
+presence. This build grades the state machine, from
+forma's own probe, for all three rows.
+
+**The grading map** (`probe_forma_probe`, one function
+for the three rows; the geometry row reads the kernel
+block, the engine and forma-mcp rows the install block
+— forma-mcp's item gains `probe.product`, naming the
+one product of the engine build the row speaks for,
+since one cargo build produces forma, forma-mcp and
+forma-server together):
+
+- **installed** at the probe's own pinTarget → PASS
+  (state `present`), version and pin stated — the
+  v0.4.4 grades, unchanged. Installed at another pin
+  → MISSING (state `stale-pin`, both pins named).
+- **installing** → the INSTALLING grade: a new word in
+  the run's vocabulary (the `GRADES` tuple, the counts
+  lines, the panel's grade color — the live gold — and
+  its counts order), neither PASS nor MISSING, and the
+  row offers NO remedy of any kind: no remedy text, no
+  remedyAction (suppressed on the row — `result()`
+  copies the item's by default, so forma-mcp's declared
+  action is explicitly nulled), no heal offer and no
+  heal block (`heal_plan` / `heal_block` match only
+  absent / stale-pin / failed). Offering Install during
+  an install is the blind act this state replaces.
+- **Staleness, graded here as the probe's own comment
+  assigns it** ("a marker is 'installing' however old
+  it is — staleness grading is the consumer's"): a
+  marker older than `INSTALLING_FRESH_SECONDS` (3600 —
+  a cargo build of either install is a minutes-long
+  act; the kernel bridge's build measured 3m06s on the
+  harvest VM), or carrying no readable start, grades
+  UNKNOWN with the age stated — never a stale
+  in-flight claim presented as current.
+- **failed** → MISSING (state `failed`), the failure
+  record's error quoted verbatim in the detail (the
+  fixture quotes the founder box's own 2026-12-03
+  ~05:05 PT line: the cargo-not-found refusal). The
+  heal offers forma's own install verb again, like
+  absent — `heal_plan` and `heal_block` gain `failed`
+  in their state sets, so the toolchain block covers
+  it with the order stated, never a chain.
+- **absent** → MISSING (state `absent`), the dependent
+  named — unchanged. The forma plugin itself absent
+  still grades OPTIONAL (the fleet rows own the
+  plugin's installation), and a probe that cannot
+  answer still grades UNKNOWN with the reason.
+
+A block from a pre-state probe answer (no `state`
+field) derives its state from the standing it carries
+— installed, else absent — the facts the v0.4.4
+grading read, so an older forma still grades. A state
+word this grading does not know grades UNKNOWN, named.
+The forma-server row is untouched: a service state,
+not an install state, graded by its own live check.
+
+**Seed.** forma-mcp's probe kind becomes `forma-probe`
+(surface engine, product forma-mcp) and its source
+states the probe grading; the engine and bridge rows'
+sources state the state machine; the manifest note's
+forma-probe sentence grows the v0.4.7 clause. No item
+added or removed, no remedyAction touched (forma-mcp
+keeps its declared action — it stands on every state
+except installing and the ungraded reads, where the
+row suppresses it); the stripped-seed digest is
+re-pinned at the v0.4.7 bytes with the change recorded
+at the pin. The retired `forma-mcp` probe kind stays
+registered for operator overrides, beside the retired
+`forma-install` kind — its function's docstring now
+says so.
+
+**The generalization stays the v0.4.4 pattern** — a
+plugin declares internal installs; Preflight grades
+them from the plugin's probe and heals them through
+the plugin's own install verbs — with forma's three
+rows (the engine, the bridge, and now forma-mcp riding
+the engine's block) its only instances. What this
+build adds to the pattern is the grading contract for
+any future instance: a probe that states its installs
+as data gets the full state machine, including the
+in-flight grade with remedies suppressed and the
+freshness bound on transient claims.
+
+**Fixtures.** TestFormaRequirements grows 12 tests
+(25 in the class): installing on all three rows (the
+engine's counts land as {INSTALLING: 1} through the
+real run verb, the row carrying neither healAction nor
+healBlocked; forma-mcp's declared remedyAction proven
+suppressed on the row); the stale marker (3 h old →
+UNKNOWN, the age in the detail, "not graded as
+current"); the marker with no readable start; failed
+on all three rows with the record's error verbatim;
+failed healing like absent (offer named, toolchain
+block stated without it); forma-mcp across present /
+absent / stale-pin / failed from the install block;
+an unknown state word grading UNKNOWN. The class's
+canned standing now carries the state fields (derived
+from the modelled standing when an override does not
+name one), and the fake-box fixture's forma-probe stub
+speaks the current contract — the fixture run is
+unchanged: 82 items, PASS 68 · OPTIONAL 8 · MANUAL 6,
+exit 0, its counts line now carrying INSTALLING 0.
+In-tree proof on the shipped bytes: 141/141 green
+(test_preflight 127, test_channel 9, test_harness_kit
+4, the QML load gate 1 — the gate green on the edited
+Panel.qml / Content.qml). QML rendering on the
+founder's box remains the acceptance grade, as every
+wave.

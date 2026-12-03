@@ -151,6 +151,7 @@ Coverage:
     fixture asserts the generated id set exactly.
 """
 
+import datetime
 import hashlib
 import json
 import os
@@ -488,13 +489,17 @@ def build_fixture(root):
         '"ead121e73d28bb0b7fd02a2b6e63fa5e076fb8", '
         '"pinCurrent": true, "version": "0.4.0", '
         '"builtAt": "2026-12-02T00:00:00Z", '
-        '"binDir": "/fixture"}, '
+        '"binDir": "/fixture", '
+        '"state": "installed", '
+        '"since": "2026-12-02T00:00:00Z", "error": null}, '
         '"kernel": {"installed": true, "pin": '
         '"61c05b12790a534dbb3c7a8a94fd4f9d98ffac07", '
         '"pinTarget": '
         '"61c05b12790a534dbb3c7a8a94fd4f9d98ffac07", '
         '"pinCurrent": true, "crateVersion": "3.0.1", '
-        '"builtAt": "2026-12-02T00:00:00Z"}}')
+        '"builtAt": "2026-12-02T00:00:00Z", '
+        '"state": "installed", '
+        '"since": "2026-12-02T00:00:00Z", "error": null}}')
     with open(forma_probe, "w") as fh:
         fh.write("#!/bin/sh\nprintf '%s\\n' '" + forma_answer
                  + "'\n")
@@ -890,7 +895,16 @@ REMEDY_IDS = {
 # ffmpeg to required with its remedy rewritten, and
 # extends the manifest note's probe vocabulary — the
 # baseline is re-pinned here at the v0.4.6 bytes.
-SEED_V011_DIGEST = "68849879d393e8ed7930d5d09904877f6e1c6f0a96c0e530a8c0f8fbaf1f60bc"
+# v0.4.7 changes no item set and no remedyAction: the
+# forma-mcp item's probe kind becomes forma-probe
+# (surface engine, product forma-mcp — its standing
+# is the engine install's, graded from forma's own
+# probe), the forma rows' source texts state the
+# install state machine the grading now reads, and
+# the manifest note's forma-probe sentence grows the
+# v0.4.7 clause — the baseline is re-pinned here at
+# the v0.4.7 bytes.
+SEED_V011_DIGEST = "8f64314e9ced8e791a8e196eba792c65a41a9d346f41c069aec984e505ab34cc"
 
 
 class TestRemedyShape(unittest.TestCase):
@@ -2971,6 +2985,22 @@ class TestFormaRequirements(unittest.TestCase):
                 "probe": {"kind": "forma-probe",
                           "surface": "geometry"},
                 "remedy": "fixture remedy", "source": "fixture"}
+    # v0.4.7: forma-mcp grades from the same install
+    # block (probe.product names the product of the
+    # engine build the row speaks for); its declared
+    # remedyAction is the seed item's own shape.
+    MCP = {"id": "forma-mcp", "section": "mcp",
+           "label": "forma-mcp", "gradeClass": "optional",
+           "probe": {"kind": "forma-probe",
+                     "surface": "engine",
+                     "product": "forma-mcp"},
+           "remedy": "",
+           "remedyAction": {
+               "label": "Install forma (builds forma-mcp)",
+               "verb": ["$PLUGINS_DIR/somacomarchy.forma/"
+                        "bin/forma-install"],
+               "risk": "sensitive"},
+           "source": "fixture"}
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="preflight-forma-")
@@ -2997,7 +3027,12 @@ class TestFormaRequirements(unittest.TestCase):
 
     def standing(self, engine=None, kernel=None):
         """The probe's canned answer: both installs
-        standing at their pins unless overridden."""
+        standing at their pins unless overridden. The
+        v0.4.7 state fields ride the standing: an
+        override that does not name a state derives it
+        from the standing it models (installed, else
+        absent), so the pre-state-machine tests keep
+        speaking for the rows they always graded."""
         eng = {"installed": True, "pin": self.ENGINE_PIN,
                "pinTarget": self.ENGINE_PIN,
                "pinCurrent": True, "version": "0.4.0",
@@ -3011,7 +3046,25 @@ class TestFormaRequirements(unittest.TestCase):
             eng.update(engine)
         if kernel:
             ker.update(kernel)
+        for block in (eng, ker):
+            if "state" not in block:
+                block["state"] = "installed" \
+                    if block.get("installed") else "absent"
+            if "since" not in block:
+                block["since"] = block.get("builtAt") \
+                    if block["state"] == "installed" else None
+            if "error" not in block:
+                block["error"] = None
         return {"install": eng, "kernel": ker}
+
+    def iso_ago(self, **delta):
+        """An ISO-8601 UTC stamp `delta` before now —
+        the installing fixtures' marker starts, computed
+        at build time so the freshness arithmetic runs
+        against the real clock the probe grades with."""
+        stamp = datetime.datetime.now(
+            datetime.timezone.utc) - datetime.timedelta(**delta)
+        return stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def write_answer(self, data):
         with open(self.answer, "w") as fh:
@@ -3315,6 +3368,214 @@ class TestFormaRequirements(unittest.TestCase):
                          "MISSING")
         self.assertIn("heal FAILED",
                       json.dumps(saved["items"][0]))
+
+
+    # -- the v0.4.7 state machine -------------------------
+
+    def test_engine_installing_grades_installing(self):
+        self.make_plugin(self.standing(engine={
+            "installed": False, "pin": None,
+            "pinCurrent": False, "version": None,
+            "state": "installing",
+            "since": self.iso_ago(minutes=5)}))
+        row = self.probe(self.ENGINE)
+        self.assertEqual(row["grade"], "INSTALLING")
+        self.assertEqual(row["state"], "installing")
+        self.assertIn("installing", row["detail"])
+        self.assertIn("began", row["detail"])
+        # No remedy of any kind while it runs: no prose,
+        # no heal offer, no heal block.
+        self.assertEqual(row["remedy"], "")
+        plan = self.plan(row)
+        self.assertIsNone(plan["plan"])
+        self.assertIsNone(plan["blocked"])
+        attached = plan["rows"][0]
+        self.assertNotIn("healAction", attached)
+        self.assertNotIn("healBlocked", attached)
+
+    def test_geometry_installing_grades_installing(self):
+        self.make_plugin(self.standing(kernel={
+            "installed": False, "pin": None,
+            "pinCurrent": False, "crateVersion": None,
+            "state": "installing",
+            "since": self.iso_ago(minutes=12)}))
+        row = self.probe(self.GEOMETRY)
+        self.assertEqual(row["grade"], "INSTALLING")
+        self.assertEqual(row["state"], "installing")
+        self.assertIn("geometry bridge is installing",
+                      row["detail"])
+        self.assertEqual(row["remedy"], "")
+        self.assertIsNone(self.plan(row)["plan"])
+
+    def test_mcp_installing_suppresses_declared_action(self):
+        self.make_plugin(self.standing(engine={
+            "installed": False, "pin": None,
+            "pinCurrent": False, "version": None,
+            "state": "installing",
+            "since": self.iso_ago(minutes=2)}))
+        row = self.probe(self.MCP)
+        self.assertEqual(row["grade"], "INSTALLING")
+        self.assertEqual(row["state"], "installing")
+        # The item's declared remedyAction is suppressed
+        # on the row: result() copies it by default, so
+        # its absence here is the suppression itself.
+        self.assertIsNone(row["remedyAction"])
+        self.assertEqual(row["remedy"], "")
+
+    def test_installing_counts_as_installing_not_missing(self):
+        self.make_plugin(self.standing(engine={
+            "installed": False, "pin": None,
+            "pinCurrent": False, "version": None,
+            "state": "installing",
+            "since": self.iso_ago(minutes=5)}))
+        data = self.run_items("forma-install")
+        row = data["items"][0]
+        self.assertEqual(row["grade"], "INSTALLING")
+        self.assertEqual(data["counts"],
+                         {"INSTALLING": 1})
+        self.assertNotIn("healAction", row)
+        self.assertNotIn("healBlocked", row)
+
+    def test_stale_installing_marker_grades_unknown(self):
+        self.make_plugin(self.standing(engine={
+            "installed": False, "pin": None,
+            "pinCurrent": False, "version": None,
+            "state": "installing",
+            "since": self.iso_ago(hours=3)}))
+        row = self.probe(self.ENGINE)
+        self.assertEqual(row["grade"], "UNKNOWN")
+        self.assertEqual(row["state"], "installing")
+        # The age is stated, and the stale in-flight
+        # claim is not presented as current.
+        self.assertIn("3 h", row["detail"])
+        self.assertIn("not graded as current",
+                      row["detail"])
+        self.assertEqual(row["remedy"], "")
+        self.assertIsNone(self.plan(row)["plan"])
+
+    def test_installing_marker_without_start_unknown(self):
+        self.make_plugin(self.standing(engine={
+            "installed": False, "pin": None,
+            "pinCurrent": False, "version": None,
+            "state": "installing", "since": None}))
+        row = self.probe(self.ENGINE)
+        self.assertEqual(row["grade"], "UNKNOWN")
+        self.assertIn("no readable start time",
+                      row["detail"])
+
+    def test_engine_failed_quotes_the_records_error(self):
+        # The founder box's own failure line (2026-12-03
+        # ~05:05 PT), quoted verbatim or the row lies.
+        error = ("cargo not found on PATH — forma is a "
+                 "Rust workspace; install the Rust "
+                 "toolchain (rustup) and retry. This "
+                 "plugin does not install toolchains.")
+        self.make_plugin(self.standing(engine={
+            "installed": False, "pin": None,
+            "pinCurrent": False, "version": None,
+            "state": "failed",
+            "since": "2026-12-03T05:05:00Z",
+            "error": error}))
+        row = self.probe(self.ENGINE)
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "failed")
+        self.assertIn(error, row["detail"])
+        self.assertIn("install-failed.json",
+                      row["detail"])
+
+    def test_failed_heals_like_absent(self):
+        self.make_plugin(self.standing(engine={
+            "installed": False, "pin": None,
+            "pinCurrent": False, "version": None,
+            "state": "failed",
+            "since": "2026-12-03T05:05:00Z",
+            "error": "stub failure"}))
+        self.stub_toolchain()
+        self.stub_install("forma-install", None)
+        row = self.probe(self.ENGINE)
+        plan = self.plan(row)["plan"]
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan["verb"], [os.path.join(
+            self.forma_bin, "forma-install")])
+        self.assertIsNone(self.plan(row)["blocked"])
+
+    def test_failed_blocked_without_toolchain(self):
+        self.make_plugin(self.standing(engine={
+            "installed": False, "pin": None,
+            "pinCurrent": False, "version": None,
+            "state": "failed",
+            "since": "2026-12-03T05:05:00Z",
+            "error": "stub failure"}))
+        row = self.probe(self.ENGINE)
+        self.assertIsNone(self.plan(row)["plan"])
+        blocked = self.plan(row)["blocked"]
+        self.assertIsNotNone(blocked)
+        self.assertIn("rust-toolchain", blocked)
+
+    def test_geometry_failed_quotes_the_records_error(self):
+        error = "kernel bridge build failed: cargo " \
+                "exited 101"
+        self.make_plugin(self.standing(kernel={
+            "installed": False, "pin": None,
+            "pinCurrent": False, "crateVersion": None,
+            "state": "failed",
+            "since": "2026-12-03T05:05:00Z",
+            "error": error}))
+        row = self.probe(self.GEOMETRY)
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "failed")
+        self.assertIn(error, row["detail"])
+        self.assertIn("kernel-install-failed.json",
+                      row["detail"])
+
+    def test_mcp_grades_from_the_install_block(self):
+        # Present: the engine standing carries the row.
+        self.make_plugin()
+        row = self.probe(self.MCP)
+        self.assertEqual(row["grade"], "PASS")
+        self.assertEqual(row["state"], "present")
+        self.assertIn("ead121e", row["detail"])
+        # Absent: MISSING from the probe's state, with
+        # the panel route as the remedy and the item's
+        # declared action standing.
+        self.make_plugin(self.standing(engine={
+            "installed": False, "pin": None,
+            "pinCurrent": False, "version": None}))
+        row = self.probe(self.MCP)
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "absent")
+        self.assertIn("Open the forma panel and press "
+                      "Install or Refresh", row["remedy"])
+        self.assertIsNotNone(row["remedyAction"])
+        # Stale pin: forma-mcp rides the engine build.
+        self.make_plugin(self.standing(engine={
+            "pin": "aaaaaaa73d28bb0b7fd02a2b6e63fa5e076fb8",
+            "pinCurrent": False}))
+        row = self.probe(self.MCP)
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "stale-pin")
+        self.assertIn("aaaaaaa", row["detail"])
+        # Failed: the record's error, verbatim.
+        error = "stub engine failure line"
+        self.make_plugin(self.standing(engine={
+            "installed": False, "pin": None,
+            "pinCurrent": False, "version": None,
+            "state": "failed",
+            "since": "2026-12-03T05:05:00Z",
+            "error": error}))
+        row = self.probe(self.MCP)
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "failed")
+        self.assertIn(error, row["detail"])
+        self.assertIsNotNone(row["remedyAction"])
+
+    def test_unknown_state_word_grades_unknown(self):
+        self.make_plugin(self.standing(engine={
+            "state": "half-built"}))
+        row = self.probe(self.ENGINE)
+        self.assertEqual(row["grade"], "UNKNOWN")
+        self.assertIn("half-built", row["detail"])
+        self.assertEqual(row["remedy"], "")
 
 
 class TestSurfaceCriticalHealGate(unittest.TestCase):

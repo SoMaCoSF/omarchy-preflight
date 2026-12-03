@@ -52,7 +52,11 @@ import qs.Commons
 // plugin's state dir, plus one imbuuid-mem receipt per run
 // when the mem plugin is present (absence stated, never a
 // failure). Grades are the skill's (SOM-DOC-11036): PASS /
-// MISSING / OPTIONAL / UNKNOWN / MANUAL.
+// MISSING / OPTIONAL / UNKNOWN / MANUAL — plus, since
+// v0.4.7, INSTALLING: this plugin's own word for a forma
+// internal install in flight, graded from the probe's
+// state machine; it is neither a pass nor a miss and
+// carries no remedy while it runs.
 //
 // Remedies (v0.2.0): a remedy is prose until its manifest
 // entry declares a remedyAction — an argv, a label, a risk
@@ -650,13 +654,14 @@ Item {
     if (grade === "PASS") return "#7fb069"
     if (grade === "MISSING") return "#c0392b"
     if (grade === "UNKNOWN") return "#C9A227"
+    if (grade === "INSTALLING") return "#C9A227"
     return Qt.darker(Color.foreground, 1.4)
   }
 
   function countsText(run) {
     if (!run || !run.counts) return ""
     var parts = []
-    var order = ["PASS", "MISSING", "OPTIONAL", "UNKNOWN", "MANUAL"]
+    var order = ["PASS", "MISSING", "OPTIONAL", "UNKNOWN", "INSTALLING", "MANUAL"]
     for (var i = 0; i < order.length; i++)
       if (run.counts[order[i]]) parts.push(order[i] + " " + run.counts[order[i]])
     return parts.join(" · ")
