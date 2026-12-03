@@ -73,7 +73,12 @@ import qs.Commons
 // above. The one exception (v0.4.3): the Rust toolchain
 // row, because rustup installs user-scope (no sudo) — its
 // heal is computed the same way, through bin/preflight-rustup.
-// A conflicted enablement grade
+// The second extension (v0.4.4): a panel's internal installs
+// are machine requirements — forma's engine and geometry
+// bridge rows grade from bin/forma-probe and heal through
+// forma's own install verbs; when the Rust toolchain is not
+// standing the row shows its healBlocked reason (the block
+// and the order) instead of a button. A conflicted enablement grade
 // carries no heal button: a heal never acts on a conflict.
 Item {
   id: root
@@ -1166,6 +1171,15 @@ Item {
                     && !!(modelData.healAction || {}).note
                   text: String((modelData.healAction || {}).note || "")
                   color: Qt.darker(Color.foreground, 1.5)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  Layout.fillWidth: true
+                  visible: !!modelData.healBlocked
+                  text: "heal blocked — " + String(
+                    (modelData.healBlocked || {}).reason || "")
+                  color: Qt.darker(Color.foreground, 1.3)
                   font.pixelSize: Style.font.caption
                   wrapMode: Text.Wrap
                 }

@@ -109,6 +109,20 @@ Coverage:
     the heal press routing to the same heal verb, re-check
     in place, the update/channel section); non-TTY output
     is byte-for-byte the pre-change contract.
+  - install requirements (v0.4.4): a panel's internal
+    installs are machine requirements — forma's engine
+    and geometry bridge grade from forma's OWN probe
+    (bin/forma-probe: present with version and pin
+    stated, or MISSING absent / stale-pin; the
+    file-derived grading of the engine row is
+    superseded) and heal through forma's own install
+    verbs on the operator's press, receipted like every
+    heal and flipping only on the re-probe; a missing
+    Rust toolchain blocks the heal with the block and
+    the order stated on the row (healBlocked), never a
+    silent chain. Parity with the skill checker is
+    asserted modulo both forma rows (the skill has no
+    probe to grade them from).
   - fleet-derived coverage (v0.3.0): the fleet rows are
     GENERATED from the index on the box — per installed
     plugin, aspect rows for registration (installed vs
@@ -186,6 +200,18 @@ GENERATED_ID = re.compile(
     r"^fleet-plugins:.+:(registration|state|update|backups)$"
     r"|^fleet-plugins:entry-\d+$")
 
+# The v0.4.4 forma requirement rows, same mechanism: the
+# geometry bridge row is plugin-only (the skill checker
+# carries no such row), and the engine row lives in both
+# checkers but the plugin's probe deliberately diverges —
+# it grades from forma's own probe (bin/forma-probe),
+# where the skill grades from the install receipt file —
+# so parity is asserted modulo both rows, the rust row's
+# v0.4.3 treatment.
+V044_LABELS = {"Forma engine install",
+               "Forma geometry bridge (kernel lane)"}
+V044_IDS = {"forma-install", "forma-geometry-bridge"}
+
 
 def plugin_only(item):
     """A run row the skill checker does not emit: a named
@@ -193,6 +219,7 @@ def plugin_only(item):
     fleet aspect row (v0.3.0)."""
     return item["label"] in NEW_LABELS \
         or item["label"] in V030_LABELS \
+        or item["label"] in V044_LABELS \
         or bool(GENERATED_ID.match(item["id"]))
 
 
@@ -418,6 +445,33 @@ def build_fixture(root):
              bins=("forma-update-check",),
              registration='{"surface": "forma", '
                           '"displayName": "Forma"}')
+    # v0.4.4: the forma requirement rows grade from the
+    # panel's own probe, so the fixture forma tree carries
+    # a forma-probe stub answering the standing the
+    # fixture's state files describe: the engine installed
+    # at its pin (matching install.json below) and the
+    # geometry bridge installed at its pin.
+    forma_probe = os.path.join(
+        home, ".config/omarchy/plugins/somacomarchy.forma/"
+        "bin/forma-probe")
+    forma_answer = (
+        '{"install": {"installed": true, "pin": '
+        '"ead121e73d28bb0b7fd02a2b6e63fa5e076fb8", '
+        '"pinTarget": '
+        '"ead121e73d28bb0b7fd02a2b6e63fa5e076fb8", '
+        '"pinCurrent": true, "version": "0.4.0", '
+        '"builtAt": "2026-12-02T00:00:00Z", '
+        '"binDir": "/fixture"}, '
+        '"kernel": {"installed": true, "pin": '
+        '"61c05b12790a534dbb3c7a8a94fd4f9d98ffac07", '
+        '"pinTarget": '
+        '"61c05b12790a534dbb3c7a8a94fd4f9d98ffac07", '
+        '"pinCurrent": true, "crateVersion": "3.0.1", '
+        '"builtAt": "2026-12-02T00:00:00Z"}}')
+    with open(forma_probe, "w") as fh:
+        fh.write("#!/bin/sh\nprintf '%s\\n' '" + forma_answer
+                 + "'\n")
+    os.chmod(forma_probe, 0o755)
     mkplugin("somacomarchy.manager", "0.1.0")
     mkplugin("somacomarchy.anime", "0.1.0")
     mkplugin("nixfred.infomarchy", "1.5.2")
@@ -741,7 +795,7 @@ class TestManifestShape(unittest.TestCase):
         data = json.load(open(os.path.join(TREE, "checks.json")))
         self.assertEqual(lib.validate_manifest(data), [])
         self.assertEqual(len(data["sections"]), 10)
-        self.assertEqual(len(data["items"]), 50)
+        self.assertEqual(len(data["items"]), 51)
 
     def test_no_item_hardcoded_in_runner(self):
         # The runner holds probe logic only: no seed item label
@@ -768,7 +822,7 @@ REMEDY_IDS = {
     "flock", "ffmpeg", "blender", "chrome-for-testing",
     "capture-route", "cuda-toolkit", "bun", "tesserax",
     "tessera-serve", "fleet-index", "ryd-engine",
-    "forma-install", "forma-mcp", "state-root",
+    "forma-mcp", "state-root",
     "captures-folder", "ryd-dashboard", "forma-server",
     "cli-binaries",
 }
@@ -795,7 +849,14 @@ REMEDY_IDS = {
 # vocabulary gains the kind. No item added, no
 # remedyAction touched — the baseline is re-pinned here
 # at the v0.4.3 bytes.
-SEED_V011_DIGEST = "107627fb2d3ae0588715adb5f2c6090df79f08a26da2e32b066f64c5bad6ffe1"
+# v0.4.4 changes the forma-install item (probe kind
+# becomes forma-probe, gradeClass required, its declared
+# remedyAction superseded by the computed heal — so it
+# also leaves REMEDY_IDS — and remedy/source rewritten),
+# adds the forma-geometry-bridge item, and extends the
+# manifest note's probe vocabulary — the baseline is
+# re-pinned here at the v0.4.4 bytes.
+SEED_V011_DIGEST = "a557ee9128be5f02134dc964171e43e92d4d23ceadb9cc8bd4aacd4bda0c5f24"
 
 
 class TestRemedyShape(unittest.TestCase):
@@ -850,14 +911,19 @@ class TestRemedyShape(unittest.TestCase):
 
 
 class TestFixtureRun(FixtureCase):
-    def test_fixture_grades_clean_79(self):
+    def test_fixture_grades_clean_80(self):
         rc, data = self.plugin_run()
         self.assertEqual(rc, 0)
-        self.assertEqual(len(data["items"]), 79)
+        self.assertEqual(len(data["items"]), 80)
         self.assertEqual(data["counts"], {
-            "PASS": 65, "OPTIONAL": 8, "MANUAL": 6})
+            "PASS": 66, "OPTIONAL": 8, "MANUAL": 6})
         self.assertEqual(data["manifestSource"], "seed")
         grades = {i["id"]: i["grade"] for i in data["items"]}
+        # v0.4.4: both forma requirement rows grade from
+        # the fixture tree's forma-probe stub.
+        self.assertEqual(grades["forma-install"], "PASS")
+        self.assertEqual(grades["forma-geometry-bridge"],
+                         "PASS")
         for nid in NEW_IDS:
             self.assertEqual(grades[nid], "PASS",
                              "new entry %s must PASS its stub"
@@ -917,8 +983,10 @@ class TestFixtureRun(FixtureCase):
         extra = [i for i in plugin["items"] if plugin_only(i)]
         seed_extra = {i["label"] for i in extra
                       if i["id"] in NEW_IDS
-                      or i["id"] in V030_SEED_IDS}
-        self.assertEqual(seed_extra, NEW_LABELS | V030_LABELS)
+                      or i["id"] in V030_SEED_IDS
+                      or i["id"] in V044_IDS}
+        self.assertEqual(seed_extra,
+                         NEW_LABELS | V030_LABELS | V044_LABELS)
         gen_extra = {i["id"] for i in extra
                      if GENERATED_ID.match(i["id"])}
         self.assertEqual(len(extra),
@@ -927,9 +995,13 @@ class TestFixtureRun(FixtureCase):
                 for i in plugin["items"] if not plugin_only(i)]
         # The skill's copy of a plugin-only row drops too
         # (v0.4.3: the rust row lives in both checkers with
-        # divergent probes — parity is modulo the row).
+        # divergent probes — parity is modulo the row;
+        # v0.4.4: the same for the forma engine row, whose
+        # plugin probe reads bin/forma-probe where the
+        # skill reads the receipt file).
         theirs = [t for t in theirs
-                  if t[1] not in NEW_LABELS | V030_LABELS]
+                  if t[1] not in NEW_LABELS | V030_LABELS
+                  | V044_LABELS]
         self.assertEqual(kept, theirs)
         self.assertEqual(len(mine) - len(theirs), len(extra))
 
@@ -1459,15 +1531,15 @@ class TestManifestEditing(FixtureCase):
         # The override is in force and the runner obeys it.
         rc, data = self.plugin_run()
         self.assertEqual(data["manifestSource"], "override")
-        self.assertEqual(data["manifestItems"], 51)
-        self.assertEqual(len(data["items"]), 80)
+        self.assertEqual(data["manifestItems"], 52)
+        self.assertEqual(len(data["items"]), 81)
         grades = {i["id"]: i["grade"] for i in data["items"]}
         self.assertEqual(grades["frobnicator-cli"], "PASS")
         # Remove restores the count; reset restores the seed.
         rc, out = self.manifest("remove", "--id", "frobnicator-cli")
         self.assertEqual(rc, 0)
         rc, data = self.plugin_run()
-        self.assertEqual(data["manifestItems"], 50)
+        self.assertEqual(data["manifestItems"], 51)
         rc, out = self.manifest("reset")
         self.assertEqual(rc, 0)
         rc, data = self.plugin_run()
@@ -1508,9 +1580,14 @@ class TestVmParity(unittest.TestCase):
             # too (v0.4.3: the rust row lives in both
             # checkers with divergent probes — the skill is
             # PATH-only, the plugin also reads the rustup
-            # home — so parity is modulo the row).
+            # home — so parity is modulo the row; v0.4.4:
+            # the forma requirement rows join the modulo —
+            # the plugin grades them from bin/forma-probe,
+            # the skill from the receipt file, and the
+            # geometry row is the plugin's alone).
             theirs = [t for t in theirs
-                      if t[1] not in NEW_LABELS | V030_LABELS]
+                      if t[1] not in NEW_LABELS | V030_LABELS
+                      | V044_LABELS]
             self.assertEqual(len(mine) - len(theirs),
                              len(extra))
             self.assertEqual(
@@ -2531,6 +2608,379 @@ class TestRustToolchain(unittest.TestCase):
                       json.dumps(saved["items"][0]))
 
 
+class TestFormaRequirements(unittest.TestCase):
+    """v0.4.4 — a panel's internal installs as machine
+    requirements. The rows grade from forma's OWN probe
+    (a stub bin/forma-probe in a stub forma tree answers
+    the canned standing; presence is never re-derived
+    from files), and the heals run the stub install verbs
+    through the real heal verb: the flip is proven by
+    the re-probe, the receipts land like every heal's,
+    and a missing Rust toolchain blocks the heal with
+    the block and the order stated — never a chain."""
+
+    ENGINE_PIN = "ead121e73d28bb0b7fd02a2b6e63fa5e076fb8"
+    KERNEL_PIN = "61c05b12790a534dbb3c7a8a94fd4f9d98ffac07"
+    ENGINE = {"id": "forma-install", "section": "state",
+              "label": "Forma engine install",
+              "gradeClass": "required",
+              "probe": {"kind": "forma-probe",
+                        "surface": "engine"},
+              "remedy": "fixture remedy", "source": "fixture"}
+    GEOMETRY = {"id": "forma-geometry-bridge",
+                "section": "state",
+                "label": "Forma geometry bridge (kernel "
+                         "lane)",
+                "gradeClass": "required",
+                "probe": {"kind": "forma-probe",
+                          "surface": "geometry"},
+                "remedy": "fixture remedy", "source": "fixture"}
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="preflight-forma-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = os.path.join(self.tmp, "home")
+        self.bindir = os.path.join(self.tmp, "bin")
+        self.state = os.path.join(self.tmp, "pfstate")
+        self.plugins = os.path.join(self.tmp, "plugins")
+        self.forma_bin = os.path.join(
+            self.plugins, "somacomarchy.forma", "bin")
+        self.answer = os.path.join(self.tmp,
+                                   "forma-answer.json")
+        for d in (self.home, self.bindir, self.state,
+                  self.plugins):
+            os.makedirs(d, exist_ok=True)
+        self.env = base_env({
+            "HOME": self.home,
+            "PATH": self.bindir + ":/usr/bin:/bin",
+            "PREFLIGHT_STATE_DIR": self.state,
+            "PREFLIGHT_PLUGINS_DIR": self.plugins,
+        })
+
+    # -- fixture helpers ------------------------------------
+
+    def standing(self, engine=None, kernel=None):
+        """The probe's canned answer: both installs
+        standing at their pins unless overridden."""
+        eng = {"installed": True, "pin": self.ENGINE_PIN,
+               "pinTarget": self.ENGINE_PIN,
+               "pinCurrent": True, "version": "0.4.0",
+               "builtAt": "2026-12-03T00:00:00Z",
+               "binDir": "/fixture"}
+        ker = {"installed": True, "pin": self.KERNEL_PIN,
+               "pinTarget": self.KERNEL_PIN,
+               "pinCurrent": True, "crateVersion": "3.0.1",
+               "builtAt": "2026-12-03T00:00:00Z"}
+        if engine:
+            eng.update(engine)
+        if kernel:
+            ker.update(kernel)
+        return {"install": eng, "kernel": ker}
+
+    def write_answer(self, data):
+        with open(self.answer, "w") as fh:
+            json.dump(data, fh)
+
+    def make_plugin(self, data=None):
+        os.makedirs(self.forma_bin, exist_ok=True)
+        probe = os.path.join(self.forma_bin, "forma-probe")
+        with open(probe, "w") as fh:
+            fh.write("#!/bin/sh\ncat \"%s\"\n" % self.answer)
+        os.chmod(probe, 0o755)
+        self.write_answer(data if data is not None
+                          else self.standing())
+
+    def stub_toolchain(self):
+        for name in ("cargo", "rustc"):
+            path = os.path.join(self.bindir, name)
+            with open(path, "w") as fh:
+                fh.write("#!/bin/sh\necho \"%s 1.88.0 "
+                         "(fixture)\"\n" % name)
+            os.chmod(path, 0o755)
+
+    def stub_install(self, name, after, exit_code=0,
+                     stderr=""):
+        """A stub install verb: on success it rewrites
+        the probe's answer to the post-install standing
+        (the re-probe is what flips the row)."""
+        path = os.path.join(self.forma_bin, name)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n")
+            if stderr:
+                fh.write("echo \"%s\" >&2\n" % stderr)
+            if after is not None:
+                fh.write("cat > \"%s\" <<'EOF'\n%s\nEOF\n"
+                         % (self.answer, json.dumps(after)))
+            fh.write("exit %d\n" % exit_code)
+        os.chmod(path, 0o755)
+
+    def probe(self, item):
+        old = dict(os.environ)
+        os.environ.update({
+            "HOME": self.home,
+            "PATH": self.env["PATH"],
+            "PREFLIGHT_PLUGINS_DIR": self.plugins,
+        })
+        os.environ.pop("CARGO_HOME", None)
+        try:
+            return lib.probe_forma_probe(item, lib.Ctx())[0]
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def plan(self, row):
+        """heal_plan / heal_block / attach_heal_offers
+        under the fixture env: the offer's argv and the
+        toolchain gate both read the box from the
+        environment, so the in-process calls take the
+        same env the subprocess verbs take."""
+        old = dict(os.environ)
+        os.environ.update({
+            "HOME": self.home,
+            "PATH": self.env["PATH"],
+            "PREFLIGHT_PLUGINS_DIR": self.plugins,
+        })
+        os.environ.pop("CARGO_HOME", None)
+        try:
+            return {
+                "plan": lib.heal_plan(row),
+                "blocked": lib.heal_block(row),
+                "rows": lib.attach_heal_offers([dict(row)]),
+            }
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def run_items(self, *ids):
+        rc, out, _err = run(
+            [os.path.join(BIN, "preflight-run"), "--json",
+             "--items", ",".join(ids)], self.env)
+        return json.loads(out)
+
+    def heal(self, rid):
+        rc, out, _err = run(
+            [os.path.join(BIN, "preflight-heal"), rid],
+            self.env)
+        return rc, json.loads(out)
+
+    # -- the probe ------------------------------------------
+
+    def test_engine_present_states_version_and_pin(self):
+        self.make_plugin()
+        row = self.probe(self.ENGINE)
+        self.assertEqual(row["grade"], "PASS")
+        self.assertEqual(row["state"], "present")
+        self.assertIn("0.4.0", row["detail"])
+        self.assertIn("ead121e", row["detail"])
+        self.assertIsNone(self.plan(row)["plan"])
+
+    def test_engine_absent_grades_missing_with_dependent(self):
+        self.make_plugin(self.standing(
+            engine={"installed": False, "pin": None,
+                    "pinCurrent": False, "version": None}))
+        row = self.probe(self.ENGINE)
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "absent")
+        self.assertIn("no engine to run", row["detail"])
+        self.assertIn("geometry", row["detail"])
+
+    def test_engine_stale_pin_grades_missing(self):
+        self.make_plugin(self.standing(engine={
+            "pin": "aaaaaaa73d28bb0b7fd02a2b6e63fa5e076fb8",
+            "pinCurrent": False}))
+        row = self.probe(self.ENGINE)
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "stale-pin")
+        self.assertIn("aaaaaaa", row["detail"])
+        self.assertIn("ead121e", row["detail"])
+
+    def test_geometry_present_states_crate_and_pin(self):
+        self.make_plugin()
+        row = self.probe(self.GEOMETRY)
+        self.assertEqual(row["grade"], "PASS")
+        self.assertEqual(row["state"], "present")
+        self.assertIn("3.0.1", row["detail"])
+        self.assertIn("61c05b1", row["detail"])
+        # The smoke's place is stated: the receipt is
+        # written only after it.
+        self.assertIn("unit-box smoke", row["detail"])
+
+    def test_geometry_absent_names_the_lane(self):
+        self.make_plugin(self.standing(
+            kernel={"installed": False, "pin": None,
+                    "pinCurrent": False,
+                    "crateVersion": None}))
+        row = self.probe(self.GEOMETRY)
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "absent")
+        self.assertIn("geometry lane", row["detail"])
+        self.assertIn("no bridge to derive through",
+                      row["detail"])
+
+    def test_geometry_stale_pin_grades_missing(self):
+        self.make_plugin(self.standing(kernel={
+            "pin": "bbbbbbb2790a534dbb3c7a8a94fd4f9d98ffac07",
+            "pinCurrent": False}))
+        row = self.probe(self.GEOMETRY)
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "stale-pin")
+        self.assertIn("bbbbbbb", row["detail"])
+        self.assertIn("61c05b1", row["detail"])
+
+    def test_plugin_absent_grades_optional(self):
+        # No forma tree at all: the fleet rows own the
+        # plugin's installation; the requirement is not
+        # graded against a panel that is not in the stack.
+        for item in (self.ENGINE, self.GEOMETRY):
+            row = self.probe(item)
+            self.assertEqual(row["grade"], "OPTIONAL")
+            self.assertIsNone(self.plan(row)["plan"])
+
+    def test_unreadable_probe_grades_unknown(self):
+        os.makedirs(self.forma_bin, exist_ok=True)
+        probe = os.path.join(self.forma_bin, "forma-probe")
+        with open(probe, "w") as fh:
+            fh.write("#!/bin/sh\necho 'not json'\n")
+        os.chmod(probe, 0o755)
+        row = self.probe(self.ENGINE)
+        self.assertEqual(row["grade"], "UNKNOWN")
+        self.assertIn("forma-probe", row["detail"])
+
+    # -- the heal offers and the block -----------------------
+
+    def test_heal_offers_name_formas_own_verbs(self):
+        self.make_plugin(self.standing(
+            engine={"installed": False, "pin": None,
+                    "pinCurrent": False, "version": None},
+            kernel={"installed": False, "pin": None,
+                    "pinCurrent": False,
+                    "crateVersion": None}))
+        self.stub_toolchain()
+        # The offer's argv must be able to run: on a real
+        # box the install verbs ship in the forma tree.
+        self.stub_install("forma-install", None)
+        self.stub_install("forma-kernel-install", None)
+        eng = self.probe(self.ENGINE)
+        plan = self.plan(eng)["plan"]
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan["verb"], [os.path.join(
+            self.forma_bin, "forma-install")])
+        self.assertEqual(plan["risk"], "sensitive")
+        geo = self.probe(self.GEOMETRY)
+        plan = self.plan(geo)["plan"]
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan["verb"], [os.path.join(
+            self.forma_bin, "forma-kernel-install")])
+        self.assertIsNone(self.plan(eng)["blocked"])
+
+    def test_missing_toolchain_blocks_with_order(self):
+        self.make_plugin(self.standing(
+            engine={"installed": False, "pin": None,
+                    "pinCurrent": False, "version": None}))
+        # No cargo/rustc anywhere the probe reads.
+        row = self.probe(self.ENGINE)
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertIsNone(self.plan(row)["plan"])
+        blocked = self.plan(row)["blocked"]
+        self.assertIsNotNone(blocked)
+        self.assertIn("rust-toolchain", blocked)
+        self.assertIn("first", blocked)
+        rows = self.plan(row)["rows"]
+        self.assertNotIn("healAction", rows[0])
+        self.assertEqual(
+            rows[0]["healBlocked"]["blockedBy"],
+            "rust-toolchain")
+        self.assertIn("rust-toolchain",
+                      rows[0]["healBlocked"]["reason"])
+        # And the heal verb refuses by name, running
+        # nothing.
+        rc, out = self.heal("forma-install")
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(out["refusal"], "not-healable")
+        self.assertIn("blocked", out["error"])
+        self.assertIn("rust-toolchain", out["error"])
+
+    # -- the heal flow ----------------------------------------
+
+    def test_engine_heal_flips_on_reprobe_and_receipts(self):
+        self.make_plugin(self.standing(
+            engine={"installed": False, "pin": None,
+                    "pinCurrent": False, "version": None}))
+        self.stub_toolchain()
+        self.stub_install("forma-install", self.standing())
+        data = self.run_items("forma-install")
+        row = data["items"][0]
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertIn("healAction", row)
+        rc, out = self.heal("forma-install")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out["healed"])
+        self.assertEqual(out["before"], "MISSING")
+        self.assertEqual(out["after"], "PASS")
+        self.assertIn("0.4.0", out["afterDetail"])
+        saved = json.load(open(os.path.join(
+            self.state, "last-run.json")))
+        self.assertEqual(len(saved["heals"]), 1)
+        self.assertEqual(saved["heals"][0]["id"],
+                         "forma-install")
+        self.assertEqual(saved["items"][0]["grade"],
+                         "PASS")
+        lines = open(os.path.join(
+            self.state, "remedies.jsonl")).read().strip() \
+            .splitlines()
+        records = [json.loads(l) for l in lines]
+        self.assertTrue(any(
+            r.get("id") == "forma-install" and "heal" in r
+            for r in records))
+        rc, out = self.heal("forma-install")
+        self.assertEqual(rc, 3)
+        self.assertEqual(out["refusal"], "already-satisfied")
+
+    def test_geometry_heal_flips_on_reprobe(self):
+        self.make_plugin(self.standing(
+            kernel={"installed": False, "pin": None,
+                    "pinCurrent": False,
+                    "crateVersion": None}))
+        self.stub_toolchain()
+        self.stub_install("forma-kernel-install",
+                          self.standing())
+        data = self.run_items("forma-geometry-bridge")
+        self.assertEqual(data["items"][0]["grade"],
+                         "MISSING")
+        self.assertIn("healAction", data["items"][0])
+        rc, out = self.heal("forma-geometry-bridge")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out["healed"])
+        self.assertEqual(out["after"], "PASS")
+        self.assertIn("3.0.1", out["afterDetail"])
+
+    def test_heal_failure_carries_the_verbs_error_line(self):
+        self.make_plugin(self.standing(
+            engine={"installed": False, "pin": None,
+                    "pinCurrent": False, "version": None}))
+        self.stub_toolchain()
+        self.stub_install(
+            "forma-install", None, exit_code=1,
+            stderr="stub forma-install: cargo not found "
+                   "on PATH")
+        data = self.run_items("forma-install")
+        self.assertEqual(data["items"][0]["grade"],
+                         "MISSING")
+        rc, out = self.heal("forma-install")
+        self.assertEqual(rc, 1, out)
+        self.assertFalse(out["healed"])
+        self.assertEqual(out["after"], "MISSING")
+        self.assertEqual(out["actionExit"], 1)
+        self.assertIn("cargo not found",
+                      out["actionStderrTail"])
+        saved = json.load(open(os.path.join(
+            self.state, "last-run.json")))
+        self.assertEqual(saved["items"][0]["grade"],
+                         "MISSING")
+        self.assertIn("heal FAILED",
+                      json.dumps(saved["items"][0]))
+
+
 class TestTui(unittest.TestCase):
     """v0.4.3 — the interactive terminal face. The core is
     driven directly: rows render from a fixture check set,
@@ -2632,6 +3082,31 @@ class TestTui(unittest.TestCase):
         app.press("h")
         self.assertEqual(calls, [])
         self.assertIn("no heal", app.status)
+
+    def test_blocked_heal_row_shows_block_and_h_states_it(self):
+        # v0.4.4: a forma requirement row whose heal is
+        # blocked by the missing toolchain carries the
+        # block on its line, and h states the block and
+        # the order instead of running anything.
+        calls = []
+        row = self.row("forma-install", "MISSING",
+                       "Forma engine install",
+                       "the forma engine is not installed")
+        row["healBlocked"] = {
+            "reason": "the Rust toolchain is not "
+                      "standing, and bin/forma-install is "
+                      "a cargo build — heal the toolchain "
+                      "row (rust-toolchain) first",
+            "blockedBy": "rust-toolchain"}
+        app = self.make_app(
+            [row], heal_runner=lambda rid: calls.append(rid))
+        frame = "\n".join(app.render(110, 24))
+        self.assertIn("[heal blocked: rust-toolchain]",
+                      frame)
+        app.press("h")
+        self.assertEqual(calls, [])
+        self.assertIn("heal blocked", app.status)
+        self.assertIn("rust-toolchain", app.status)
 
     def test_recheck_replaces_rows(self):
         first = self.make_app([self.row("a", "MISSING", "a")])

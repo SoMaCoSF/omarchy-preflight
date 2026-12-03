@@ -6,11 +6,12 @@
 # proving the PASS paths the build VM cannot prove (this VM is
 # not an Omarchy box). The fleet index staged is the pinned
 # fixture copy (tests/fleet-fixture.json, the 8-entry index of
-# the SOM-DOC-11036 runs), so the run expands to exactly 79
+# the SOM-DOC-11036 runs), so the run expands to exactly 80
 # items (47 through v0.1.0, plus the five v0.1.1 toolchain
-# entries, the five v0.3.0 tree items, and the 22 v0.3.0
+# entries, the five v0.3.0 tree items, the 22 v0.3.0
 # generated aspect rows the fleet generator derives for the
-# six installed plugins). Grades clean: PASS 65 · MISSING 0 ·
+# six installed plugins, and the one v0.4.4 forma geometry
+# bridge requirement row). Grades clean: PASS 66 · MISSING 0 ·
 # OPTIONAL 8 · UNKNOWN 0 · MANUAL 6, exit 0. Everything lives
 # in a mktemp dir and is removed on exit. The one deliberate
 # imperfection: the installed Tessera manifest reads 0.11.0
@@ -97,6 +98,15 @@ mkplugin somacomarchy.imbuuid-mem 0.1.0
 mkbin somacomarchy.imbuuid-mem mem-update-check
 mkplugin somacomarchy.forma 0.2.0
 mkbin somacomarchy.forma forma-update-check
+# v0.4.4: the forma requirement rows grade from the panel's
+# own probe — a stub forma-probe answering the standing the
+# fixture's state files describe (engine at its pin, the
+# geometry bridge at its pin).
+cat > "$H/.config/omarchy/plugins/somacomarchy.forma/bin/forma-probe" << 'PROBE'
+#!/bin/sh
+printf '%s\n' '{"install": {"installed": true, "pin": "ead121e73d28bb0b7fd02a2b6e63fa5e076fb8", "pinTarget": "ead121e73d28bb0b7fd02a2b6e63fa5e076fb8", "pinCurrent": true, "version": "0.4.0", "builtAt": "2026-12-02T00:00:00Z", "binDir": "/fixture"}, "kernel": {"installed": true, "pin": "61c05b12790a534dbb3c7a8a94fd4f9d98ffac07", "pinTarget": "61c05b12790a534dbb3c7a8a94fd4f9d98ffac07", "pinCurrent": true, "crateVersion": "3.0.1", "builtAt": "2026-12-02T00:00:00Z"}}'
+PROBE
+chmod +x "$H/.config/omarchy/plugins/somacomarchy.forma/bin/forma-probe"
 printf '%s' '{"surface": "forma", "displayName": "Forma"}' \
   > "$H/.config/omarchy/plugins/somacomarchy.forma/chat-surface.json"
 mkplugin somacomarchy.manager 0.1.0

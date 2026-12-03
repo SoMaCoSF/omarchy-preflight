@@ -101,7 +101,7 @@ PROBE_KINDS = (
     "fleet-plugins", "plugin-dir", "mem-db", "ryd-engine",
     "forma-install", "aliases-block", "forma-mcp", "mcp-scan",
     "cli-binaries", "cli-invocations", "container-records",
-    "container-fleet", "rust-toolchain",
+    "container-fleet", "rust-toolchain", "forma-probe",
 )
 GRADE_CLASSES = ("required", "optional", "manual")
 REMEDY_RISKS = ("act", "sensitive")
@@ -676,6 +676,49 @@ class Ctx:
     def __init__(self):
         self._shell_ipc = ...
         self._fleet = ...
+        self._forma_probe = ...
+
+    def forma_probe(self):
+        """(data|None, why) — the forma panel's own probe
+        (bin/forma-probe in the installed forma tree),
+        run once per run and cached: it is the truth
+        source for forma's internal installs (v0.4.4) —
+        its install block (installed / pin / pinTarget /
+        pinCurrent / version) and its kernel block (the
+        geometry lane's standing) are what the forma
+        requirement rows grade from, never files this
+        checker reads itself. why names why the probe
+        could not answer when data is None."""
+        if self._forma_probe is ...:
+            verb = os.path.join(plugins_dir(),
+                                "somacomarchy.forma", "bin",
+                                "forma-probe")
+            if not (os.path.isfile(verb)
+                    and os.access(verb, os.X_OK)):
+                self._forma_probe = (
+                    None, "bin/forma-probe is not in the "
+                          "installed forma tree (%s), so "
+                          "the panel's own standing cannot "
+                          "be read" % verb)
+            else:
+                r = run_cmd([verb], timeout=15)
+                if r is None or not r[1]:
+                    self._forma_probe = (
+                        None, "bin/forma-probe did not "
+                              "answer")
+                else:
+                    try:
+                        data = json.loads(r[1])
+                    except Exception:
+                        data = None
+                    if isinstance(data, dict):
+                        self._forma_probe = (data, None)
+                    else:
+                        self._forma_probe = (
+                            None, "bin/forma-probe's "
+                                  "answer was not a JSON "
+                                  "object")
+        return self._forma_probe
 
     def shell_config_ipc(self):
         """(config|None, why) — the running shell's
@@ -990,6 +1033,40 @@ def _toolchain_binary(name):
     return None, False
 
 
+def _toolchain_found():
+    """The toolchain reading the rust-toolchain probe
+    grades from, factored out (v0.4.4) so the heal table
+    reads the SAME truth when it gates the forma install
+    heals: {name: {path, viaHome, version}} for cargo and
+    rustc — PATH first, then the rustup home; version is
+    the binary's --version first line, None when the
+    binary is absent or does not answer."""
+    found = {}
+    for name in ("cargo", "rustc"):
+        path, via_home = _toolchain_binary(name)
+        version = None
+        if path:
+            r = run_cmd([path, "--version"])
+            if r is not None and r[0] == 0 and r[1]:
+                version = first_line(r[1])
+        found[name] = {"path": path, "viaHome": via_home,
+                       "version": version}
+    return found
+
+
+def _toolchain_working():
+    """True when a working Rust toolchain stands on this
+    box — both binaries found and answering --version,
+    the rust-toolchain probe's own PASS condition. The
+    heal table gates the forma install heals on it
+    (v0.4.4): those acts are cargo builds, and a missing
+    toolchain blocks them with the order stated, never
+    a silent chain through the toolchain heal."""
+    found = _toolchain_found()
+    return bool(found["cargo"]["version"]
+                and found["rustc"]["version"])
+
+
 def probe_rust_toolchain(item, ctx):
     """The Rust toolchain, graded as fleet-wide machine
     readiness (v0.4.3): Preflight's checks grade the
@@ -1005,16 +1082,7 @@ def probe_rust_toolchain(item, ctx):
     partial install: it grades absent WITH the reason,
     and the row stamps the state the heal table reads
     ("absent" / "partial" / "present")."""
-    found = {}
-    for name in ("cargo", "rustc"):
-        path, via_home = _toolchain_binary(name)
-        version = None
-        if path:
-            r = run_cmd([path, "--version"])
-            if r is not None and r[0] == 0 and r[1]:
-                version = first_line(r[1])
-        found[name] = {"path": path, "viaHome": via_home,
-                       "version": version}
+    found = _toolchain_found()
     cargo, rustc = found["cargo"], found["rustc"]
     if cargo["version"] and rustc["version"]:
         detail = "%s · %s" % (cargo["version"],
@@ -1696,6 +1764,131 @@ def probe_forma_install(item, ctx):
                    "is no engine to check", remedy="")]
 
 
+def _pin7(pin):
+    """A pin's short form, the way the fleet states pins."""
+    return str(pin)[:7] if pin else "?"
+
+
+def probe_forma_probe(item, ctx):
+    """A forma internal install, graded as a machine
+    requirement (v0.4.4, founder order: a panel's internal
+    installs are handled by Preflight like the toolchain).
+    The item's probe.surface names the install — "engine"
+    (bin/forma-install's build) or "geometry" (the kernel
+    lane's bridge, bin/forma-kernel-install) — and the
+    grade comes from FORMA'S OWN PROBE: bin/forma-probe
+    in the installed forma tree is run and its install /
+    kernel block read (installed, pin vs the pinTarget
+    the probe itself targets, pinCurrent, version /
+    crateVersion). Presence is never re-derived from
+    files here — the pre-v0.4.4 engine row read
+    install.json itself and graded OPTIONAL; that
+    grading is superseded. The kernel block's standing
+    is receipt + bridge binary as the probe reads them,
+    and the receipt behind it is written by
+    bin/forma-kernel-install only after its unit-box
+    smoke derives a unit box to volume 1.0, so an
+    installed grade carries the smoke's verdict with it
+    — a one-shot derivation lane is not polled live.
+
+    Grades: present at the pin -> PASS with the version
+    and pin stated; not installed -> MISSING (state
+    "absent"); installed at another pin -> MISSING
+    (state "stale-pin"). The forma plugin itself absent
+    grades OPTIONAL — the fleet rows own the plugin's
+    installation; the requirement binds when the panel
+    is part of the stack. A probe that cannot answer
+    grades UNKNOWN with the reason."""
+    surface = item["probe"].get("surface", "engine")
+    installed_plugin = os.path.isdir(os.path.join(
+        plugins_dir(), "somacomarchy.forma"))
+    if not installed_plugin:
+        return [result(
+            item, "OPTIONAL",
+            "the forma plugin is not installed, so there "
+            "is no internal install to grade — the fleet "
+            "rows own the plugin's own installation",
+            remedy="")]
+    data, why = ctx.forma_probe()
+    if data is None:
+        return [result(item, "UNKNOWN", why, remedy="")]
+    block = data.get("kernel" if surface == "geometry"
+                     else "install")
+    if not isinstance(block, dict):
+        return [result(
+            item, "UNKNOWN",
+            "bin/forma-probe answered without its %s "
+            "block, so the install's standing cannot be "
+            "graded" % ("kernel" if surface == "geometry"
+                        else "install"),
+            remedy="")]
+    pin = block.get("pin")
+    target = block.get("pinTarget")
+    built = block.get("builtAt")
+    built_txt = ", built %s" % built if built else ""
+    if surface == "geometry":
+        if block.get("installed") and block.get("pinCurrent"):
+            row = result(
+                item, "PASS",
+                "OpenGeometry %s bridge standing at pin "
+                "%s (target %s)%s — receipt + bridge "
+                "binary per bin/forma-probe; the receipt "
+                "is written only after the install verb's "
+                "unit-box smoke derives a unit box to "
+                "volume 1.0"
+                % (block.get("crateVersion") or
+                   "version unreported",
+                   _pin7(pin), _pin7(target), built_txt),
+                remedy="")
+            row["state"] = "present"
+            return [row]
+        if block.get("installed"):
+            row = result(
+                item, "MISSING",
+                "the geometry bridge stands at pin %s; "
+                "the fleet pin is %s — the geometry lane "
+                "derives through a build the fleet did "
+                "not pin" % (_pin7(pin), _pin7(target)))
+            row["state"] = "stale-pin"
+            return [row]
+        row = result(
+            item, "MISSING",
+            "the geometry bridge is not installed "
+            "(bin/forma-probe: kernel.installed is "
+            "false) — the geometry lane (forma-run eval "
+            "--kernel) has no bridge to derive through")
+        row["state"] = "absent"
+        return [row]
+    if block.get("installed") and block.get("pinCurrent"):
+        row = result(
+            item, "PASS",
+            "forma %s standing at pin %s (target "
+            "%s)%s, per bin/forma-probe"
+            % (block.get("version") or
+               "version unreported",
+               _pin7(pin), _pin7(target), built_txt),
+            remedy="")
+        row["state"] = "present"
+        return [row]
+    if block.get("installed"):
+        row = result(
+            item, "MISSING",
+            "the forma engine stands at pin %s; the "
+            "fleet pin is %s — the eval, geometry and blender "
+            "lanes run a build the fleet did not pin"
+            % (_pin7(pin), _pin7(target)))
+        row["state"] = "stale-pin"
+        return [row]
+    row = result(
+        item, "MISSING",
+        "the forma engine is not installed "
+        "(bin/forma-probe: install.installed is false) "
+        "— the eval, geometry and blender lanes have "
+        "no engine to run")
+    row["state"] = "absent"
+    return [row]
+
+
 ALIAS_BEGIN = "# >>> somacomarchy aliases"
 ALIAS_END = "# <<< somacomarchy aliases"
 
@@ -2036,6 +2229,7 @@ PROBES = {
     "container-records": probe_container_records,
     "container-fleet": probe_container_fleet,
     "rust-toolchain": probe_rust_toolchain,
+    "forma-probe": probe_forma_probe,
 }
 
 
@@ -2308,6 +2502,31 @@ def persist_remedy(record):
 # blocker naming those dependents (checks.json carries
 # the names in the item's remedy and source).
 #
+# v0.4.4 adds the second named extension, by founder
+# order ("that needs to be handled by the preflight"):
+# a panel's INTERNAL installs are machine requirements,
+# graded and healed like the toolchain. Forma's two —
+# its engine (bin/forma-install) and its geometry
+# bridge (bin/forma-kernel-install) — are the v1
+# instances. Their rows grade from the plugin's own
+# probe (probe_forma_probe stamps absent / stale-pin /
+# present), and the heal acts are the plugin's OWN
+# install verbs in its installed tree, run on the
+# operator's press and receipted like every heal; the
+# flip is proven by the heal flow's re-probe of
+# bin/forma-probe. Both acts are cargo builds, so a
+# missing Rust toolchain BLOCKS the offer: heal_block
+# names the block and the order (the toolchain row
+# heals first) on the row itself — the block is never
+# resolved by silently chaining the toolchain heal.
+# The pattern is the general one — a plugin declares
+# internal installs, Preflight grades them from the
+# plugin's probe and heals them through the plugin's
+# own install verbs — but v1 implements forma's two
+# only; another plugin's installs join by the same
+# shape when its probe can state them, not by new
+# machinery here.
+#
 # Offers are computed from the row's stamped `state` (the
 # probes stamp the machine-readable state they graded
 # from), never parsed out of detail text, and an offer
@@ -2486,20 +2705,100 @@ def heal_plan(row):
                 "the forma geometry lane bridge, the "
                 "browser-host lane, the CLI/engine builds)")
         return None
+    if rid in ("forma-install", "forma-geometry-bridge"):
+        # The internal-install requirements (v0.4.4,
+        # founder order): a panel's internal installs
+        # are machine requirements, healed through the
+        # panel's OWN install verbs. The states are the
+        # ones probe_forma_probe stamps from the
+        # plugin's own probe. Both acts are cargo
+        # builds: a missing toolchain blocks the offer
+        # (heal_block names the block and the order on
+        # the row) — never a silent chain.
+        if state not in ("absent", "stale-pin"):
+            return None
+        if not _toolchain_working():
+            return None
+        forma_bin = os.path.join(plugins_dir(),
+                                 "somacomarchy.forma", "bin")
+        if rid == "forma-install":
+            return offer(
+                [os.path.join(forma_bin, "forma-install")],
+                "Install the forma engine (forma-install)",
+                "sensitive",
+                "the forma plugin's own installer "
+                "(bin/forma-install in its installed "
+                "tree): it builds forma at the pin with "
+                "cargo and writes install.json as its "
+                "receipt; the row flips only on the "
+                "heal flow's re-probe of bin/forma-probe")
+        return offer(
+            [os.path.join(forma_bin,
+                          "forma-kernel-install")],
+            "Install the forma geometry bridge "
+            "(forma-kernel-install)",
+            "sensitive",
+            "the forma plugin's own kernel-lane "
+            "installer (bin/forma-kernel-install in "
+            "its installed tree): it builds the bridge "
+            "crate with the OpenGeometry kernel at its "
+            "pin and writes kernel-install.json only "
+            "after its unit-box smoke derives a unit "
+            "box to volume 1.0; the row flips only on "
+            "the heal flow's re-probe of "
+            "bin/forma-probe")
     return None
+
+
+def heal_block(row):
+    """Why a row that would otherwise carry a heal
+    offer is blocked, or None. v0.4.4: the forma
+    internal-install heals are cargo builds, so a
+    missing Rust toolchain blocks them — the block and
+    the order (the toolchain row heals first) are
+    stated on the row, never resolved by chaining the
+    toolchain heal silently. The block is computed from
+    the same toolchain reading the toolchain probe
+    grades from (_toolchain_working)."""
+    rid = row.get("id", "")
+    if rid not in ("forma-install",
+                   "forma-geometry-bridge"):
+        return None
+    if row.get("state") not in ("absent", "stale-pin"):
+        return None
+    if _toolchain_working():
+        return None
+    verb = "bin/forma-install" if rid == "forma-install" \
+        else "bin/forma-kernel-install"
+    return "the Rust toolchain is not standing, and %s " \
+           "is a cargo build — heal the toolchain row " \
+           "(rust-toolchain) first, then this row; the " \
+           "order is stated, never chained" % verb
 
 
 def attach_heal_offers(rows):
     """Stamp each row's computed heal offer, in place.
     Called by the run engine on fresh rows and by the heal
     verb on re-probed rows, so a saved run's offers always
-    reflect the box as last graded."""
+    reflect the box as last graded. A row whose heal is
+    blocked (v0.4.4: a forma install heal with no Rust
+    toolchain standing) carries healBlocked with the
+    reason and the order instead of an offer."""
     for row in rows:
         plan = heal_plan(row)
         if plan:
             row["healAction"] = plan
+            row.pop("healBlocked", None)
         else:
             row.pop("healAction", None)
+            blocked = heal_block(row)
+            if blocked:
+                row["healBlocked"] = {
+                    "reason": blocked,
+                    "blockedBy": "rust-toolchain",
+                }
+            else:
+                row.pop("healBlocked", None)
     return rows
 
 

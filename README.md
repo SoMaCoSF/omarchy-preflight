@@ -99,6 +99,26 @@ conflict, the row grades UNKNOWN with both named and
 carries no heal offer — a heal never acts on a conflicted
 grade.
 
+The second extension (v0.4.4, founder order) is a panel's
+**internal installs**: they are machine requirements,
+graded and healed like the toolchain. Forma's two — its
+engine and its geometry bridge (the OpenGeometry kernel
+lane) — are the first instances. Each grades from forma's
+own probe (`bin/forma-probe` in the installed forma tree):
+present with the version and pin stated, or MISSING
+(absent, or standing at a stale pin) with the dependent
+named; presence is never re-derived from files. On the
+operator's press the heal runs forma's own install verb
+(`bin/forma-install` / `bin/forma-kernel-install`),
+receipted like every heal, and the row flips only on the
+re-probe. Both acts are cargo builds, so a Rust toolchain
+that is not standing **blocks** the heal: the row carries
+`healBlocked` with the block and the order stated (the
+toolchain row heals first) — never a silent chain. The
+pattern is the general one (a plugin declares internal
+installs; Preflight grades them from the plugin's probe);
+forma's two are the only instances built.
+
 ## The checklist is data
 
 `checks.json` in this tree is the **seed manifest**: every check

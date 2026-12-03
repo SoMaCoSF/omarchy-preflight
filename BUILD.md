@@ -1556,3 +1556,113 @@ and quits on `q` with the run's exit code. Tree suite:
 Fresh-clone proof on the pushed head: 84/84 green. The
 fleet index row (somacomarchy-plugins) moves to 0.4.3 in
 the same act — WITNESS's act, not this build's.
+
+## v0.4.4 — install requirements: a panel's internal installs are Preflight's (2026-12-03)
+
+Founder order (2026-12-03 ~04:18 PT): the geometry
+lane's install requirement "needs to be handled by the
+preflight" — with his addendum the same minute that the
+panel is still borked, i.e. the requirement cannot wait
+for the panel: Preflight owns the fleet's install
+requirements. The premise is the charter's: Preflight
+is the setup machine, and a panel's internal installs
+are machine requirements, graded and healed like the
+toolchain.
+
+**The two requirement rows.** Forma's two internal
+installs join the seed (state section, required class):
+
+- `forma-install` (the engine row, re-graded): its
+  probe kind becomes `forma-probe` (surface `engine`).
+- `forma-geometry-bridge` (new): probe kind
+  `forma-probe`, surface `geometry` — the OpenGeometry
+  kernel lane's bridge (forma v0.4.0, SOM-DOC-10902 /
+  SOM-DOC-10905).
+
+**The grading source.** Both rows grade from FORMA'S
+OWN PROBE: `bin/forma-probe` in the installed forma
+tree is run once per run (cached on the run context)
+and its `install` / `kernel` blocks are read —
+installed, pin against the `pinTarget` the probe
+itself targets, `pinCurrent`, version / crateVersion,
+builtAt. Presence is never re-derived from files: the
+pre-v0.4.4 engine probe read `install.json` and the
+bin dir itself and graded OPTIONAL, and that grading
+is superseded (the `forma-install` probe kind stays
+registered for operator overrides written against
+it). The kernel standing is the probe's receipt +
+bridge-binary reading; the receipt behind it is
+written by `bin/forma-kernel-install` only after its
+unit-box smoke derives a unit box to volume 1.0, so
+an installed grade carries the smoke's verdict with
+it — a one-shot derivation lane is not polled live.
+Grades: present at the pin → PASS with version and
+pin stated; not installed → MISSING (state `absent`,
+the dependent named: the eval/geometry/blender lanes
+for the engine, the geometry lane for the bridge);
+installed at another pin → MISSING (state
+`stale-pin`, both pins named). The forma plugin
+itself absent grades OPTIONAL — the fleet rows own
+the plugin's installation, and the requirement binds
+when the panel is part of the stack. A probe that
+cannot answer grades UNKNOWN with the reason.
+
+**The heals.** On the operator's press, the heal runs
+the plugin's OWN install verb — `bin/forma-install`
+for the engine, `bin/forma-kernel-install` for the
+bridge — computed by `heal_plan` from the probe's
+stamped states (absent / stale-pin), receipted like
+every heal (mem record, remedies.jsonl, the run's
+heals list), and the row flips only on the heal
+flow's re-probe of `bin/forma-probe`. The engine
+row's declared `remedyAction` (v0.2.0) is superseded
+by the computed heal — the same verb through the heal
+lane's receipts — and leaves the seed and REMEDY_IDS;
+the stripped-seed digest is re-pinned at the v0.4.4
+bytes with the change recorded at the pin.
+
+**The toolchain block.** Both install verbs are cargo
+builds, so a Rust toolchain that is not standing
+blocks the heal: `heal_block` (reading the same
+toolchain truth the toolchain probe grades from, via
+the factored `_toolchain_found`) names the block and
+the order on the row — heal the toolchain row
+(rust-toolchain) first, then this row — and
+`attach_heal_offers` stamps `healBlocked`
+(`blockedBy: rust-toolchain`) instead of an offer.
+The heal verb's refusal names the block; the panel
+shows the blocked reason where the heal button would
+be; the TUI carries the tag on the row and states the
+block on `h`. The order is stated, never resolved by
+silently chaining the toolchain heal.
+
+**The pattern, recorded as pattern.** A plugin
+declares internal installs; Preflight grades them
+from the plugin's probe and heals them through the
+plugin's own install verbs. V1 implements forma's
+two only — another plugin's installs join by the same
+shape when its probe can state them, not by new
+machinery here.
+
+**Fixtures.** TestFormaRequirements (13 tests): a
+stub forma tree whose `bin/forma-probe` cats a canned
+standing — present (version + pin stated), absent
+(the dependent named), stale-pin (both pins named),
+plugin-absent OPTIONAL, unreadable-probe UNKNOWN;
+heal offers naming forma's own verbs; the toolchain
+block (no offer, `healBlocked` stamped, the heal verb
+refusing by name with the order); both heal flows
+flipping on the re-probe with the heal receipts
+landed (heals list + remedies.jsonl), a second press
+refusing already-satisfied; a failing install verb
+carrying its error line in the heal's stderr tail.
+The fake-box fixture (build_fixture + run-fixture.sh)
+gains the forma-probe stub: the run is 80 items,
+PASS 66 · OPTIONAL 8 · MANUAL 6, exit 0. Parity with
+the skill checker is asserted modulo both forma rows
+(V044_LABELS / V044_IDS): the engine row's probes
+deliberately diverge (the skill grades from the
+receipt file), and the geometry row is the plugin's
+alone — the rust row's v0.4.3 modulo treatment. The
+TUI gains the blocked-row render + `h` tests. Suite:
+98/98 in tree (89 preflight + 9 channel; was 84).

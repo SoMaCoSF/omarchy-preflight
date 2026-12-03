@@ -22,7 +22,16 @@ founder order) is the Rust toolchain row: rustup is
 user-scope (~/.cargo + ~/.rustup, no sudo), so heal_plan
 computes its heal (bin/preflight-rustup) from the state
 its own probe stamps — the exception is that one row,
-not a widening of the boundary.
+not a widening of the boundary. The second extension
+(v0.4.4, founder order) is a panel's internal installs:
+forma's engine and geometry bridge are machine
+requirements, and heal_plan computes their heals from
+the states bin/forma-probe grading stamps, the acts
+being forma's own install verbs (bin/forma-install,
+bin/forma-kernel-install). Both are cargo builds, so a
+missing Rust toolchain blocks the heal: the refusal
+below names the block and the order (the toolchain row
+heals first) — never a silent chain.
 
 The flow, per heal:
 
@@ -124,6 +133,9 @@ def heal_one(manifest, row_id):
             }, 3
         reason = "its state (%s) is not a platform state " \
                  "the heal table covers" % row.get("state")
+        blocked = lib.heal_block(row)
+        if blocked:
+            reason = "its heal is blocked — %s" % blocked
         if row.get("state") == "conflicted":
             reason = "its enablement reading is " \
                      "conflicted — %s — and a heal never " \

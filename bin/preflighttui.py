@@ -27,7 +27,12 @@ as navigable rows with their grades, one key family —
                    computed healAction only; the act is the
                    same bin/preflight-heal verb the panel
                    runs, with the same receipts, and the row
-                   re-grades in place from a fresh probe)
+                   re-grades in place from a fresh probe).
+                   A row whose heal is blocked (v0.4.4: a
+                   forma install heal with no Rust toolchain
+                   standing) carries the block on its line,
+                   and h states the block and the order
+                   instead of running anything
   r                re-check in place (the whole run again)
   u                the update / channel section (this
                    plugin's update standing per SOM-DOC-11016
@@ -139,6 +144,10 @@ class Tui:
             if row.get("healAction"):
                 line += " [heal: %s]" % row["healAction"].get(
                     "label", "heal")
+            if row.get("healBlocked"):
+                line += " [heal blocked: %s]" \
+                    % row["healBlocked"].get("blockedBy",
+                                             "blocked")
             if row.get("detail"):
                 line += " — %s" % row["detail"]
             body.append(line)
@@ -227,6 +236,11 @@ class Tui:
             return
         row = self.rows[self.sel]
         if not row.get("healAction"):
+            if row.get("healBlocked"):
+                self.status = "heal blocked for %s — %s" \
+                    % (row["label"],
+                       row["healBlocked"].get("reason", ""))
+                return
             self.status = "no heal for %s — its remedy is " \
                           "prose or another verb's" \
                           % row["label"]
