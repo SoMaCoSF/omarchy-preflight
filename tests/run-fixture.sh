@@ -41,7 +41,9 @@ mkdir -p "$B" \
 
 stub() { printf '#!/bin/sh\n%s\n' "$2" > "$B/$1"; chmod +x "$B/$1"; }
 stub omarchy 'exit 0'
-stub omarchy-shell 'if [ "$1 $2" = "shell ping" ]; then echo pong; fi; exit 0'
+stub omarchy-shell 'if [ "$1 $2" = "shell ping" ]; then echo pong; fi
+if [ "$1 $2" = "shell listShellConfig" ]; then cat "$HOME/.config/omarchy/shell.json"; fi
+exit 0'
 stub hyprctl 'echo "hyprctl v0.45.0 (fixture)"; exit 0'
 stub cargo 'exit 0'
 stub rustc 'echo "rustc 1.88.0 (fixture)"; exit 0'
@@ -112,13 +114,19 @@ done
 printf '%s' '{"surface": "conversation", "displayName": "Conversation", "container": {"content": "Content.qml", "capabilities": ["detach", "duplicate"]}}' \
   > "$CL/somacomarchy.conversation/chat-surface.json"
 cat > "$H/.config/omarchy/shell.json" << 'JSON'
-{"plugins": [
-  "somacomarchy.tessera", {"id": "somacomarchy.removeyourdata"},
-  {"id": "somacomarchy.conversation", "version": "0.0.9"},
-  "somacomarchy.imbuuid-mem", {"id": "somacomarchy.forma"},
-  "somacomarchy.manager", "somacomarchy.anime",
-  {"id": "nixfred.infomarchy"}
-], "disabledPlugins": []}
+{"version": 1,
+ "bar": {"id": "omarchy.bar", "layout": {"right": [
+   {"id": "somacomarchy.tessera"},
+   "somacomarchy.removeyourdata",
+   {"id": "somacomarchy.conversation", "version": "0.0.9"}
+ ]}},
+ "plugins": [
+   {"id": "somacomarchy.imbuuid-mem"},
+   {"id": "somacomarchy.forma"},
+   {"id": "somacomarchy.manager"},
+   {"id": "somacomarchy.anime"},
+   {"id": "nixfred.infomarchy"}
+ ], "disabledPlugins": []}
 JSON
 
 echo 18765 > "$H/.local/state/omarchy/tessera/port"
@@ -177,9 +185,9 @@ chmod +x "$H/.config/omarchy/plugins/somacomarchy.container/bin/container-fleet"
 cat > "$H/.bashrc" << 'RC'
 # fixture rc
 export EDITOR=vim
-# >>> somacomarchy aliases (SOM-DOC-11035) >>>
+# >>> somacomarchy aliases (SOM-DOC-11051) >>>
 alias panel-chat='x'
-# <<< somacomarchy aliases (SOM-DOC-11035) <<<
+# <<< somacomarchy aliases (SOM-DOC-11051) <<<
 RC
 
 for port in 8765 8791 18765; do

@@ -45,6 +45,45 @@ CLI's sensitive class (SOM-DOC-11051), refused there without
 its human-present discipline; the panel offers no agent path
 of its own.
 
+## Healing (the platform only, v0.4.0)
+
+A heal is computed, not declared. Each graded row carries a
+machine-readable `state`, and the runner computes a
+`healAction` for exactly the states the Somacomarchy
+platform owns: a fleet plugin **not installed** (install via
+the CLI's install verb or the index route), **not enabled**
+on a verified reading (enable via `omarchy plugin enable` —
+the shell's own route), or **stale against the index** (the
+plugin's own `*-update` verb, else the CLI's update verb,
+else the manager's generic apply — a stale-and-not-enabled
+row takes the update act, which enables as it applies); a
+registration **stale copy** and a persisted update check
+reading **available** (the same update act); the **CLI
+aliases block** absent and the **CLI command** unplaced or
+stale (the CLI's own `cli-install`). `bin/preflight-heal
+<row-id>` acts once, re-probes the row from the same
+authoritative source, and re-grades it in place in
+`last-run.json` with a healed note (or a heal-FAILED note
+with the act's exit) — one attempt per row per run, no
+retries. `bin/preflight-heal --all-platform`, behind the
+Results header's **Heal all platform items** button, attempts
+each offered row once. Every heal receipts (mem `body.heal`,
+`remedies.jsonl`, and the run's `heals` list in
+`last-run.json`).
+
+The boundary is structural: system and toolchain items
+(cargo/rustup, the pinned Chrome, anything sudo or
+third-party) can never carry a healAction — the
+classification matches platform row shapes only — and keep
+their tap-to-run remedies. Enablement itself is graded from
+the running shell's effective config (`shell
+listShellConfig`, the object the shell's registry reads)
+cross-checked against the user `shell.json` under the
+shell's own rule and version gate; where the two readings
+conflict, the row grades UNKNOWN with both named and
+carries no heal offer — a heal never acts on a conflicted
+grade.
+
 ## The checklist is data
 
 `checks.json` in this tree is the **seed manifest**: every check
@@ -74,7 +113,11 @@ tokens `$HOME`, `$XDG_STATE`, `$XDG_CONFIG`, `$STATE_ROOT`,
   verdict, and the run's memory-receipt state. A
   graded-not-PASS row whose entry declares a remedy action
   carries that action's button, with its before -> after
-  result in place after a run.
+  result in place after a run. A platform row with a
+  healable state carries a Heal button, and the header
+  carries **Heal all platform items** with the boundary
+  printed beside it (platform only; system/toolchain items
+  never heal).
 - **Manifest** — the manifest in force. Add a check (label,
   section, probe kind, target, grade class, remedy, source),
   remove one, or reset. Edits write the operator's override at
@@ -100,7 +143,11 @@ plugin is present — receipts one record through its writer
 When mem is absent the run says so; the absence is never a
 failure of the run. Every remedy execution appends one line
 to `remedies.jsonl` and a verdict line, and receipts through
-the same writer with the act under `body.remedy`.
+the same writer with the act under `body.remedy`. Every heal
+execution receipts the same way with the act under
+`body.heal`, appends to `remedies.jsonl`, and is recorded in
+the run's own `heals` list in `last-run.json` beside the
+re-graded row it healed.
 
 ## Install
 
@@ -115,6 +162,7 @@ omarchy plugin add https://github.com/SoMaCoSF/omarchy-preflight --enable
 | `bin/preflight-probe` | One JSON status object for the panel |
 | `bin/preflight-run [--json] [--all] [--items a,b]` | Run the selected checks; exit 1 when a run item is MISSING |
 | `bin/preflight-remedy <check-id> [--force]` | Run the one remedy action a check declares; one JSON object with before -> after |
+| `bin/preflight-heal <row-id>` / `--all-platform` | Run one computed platform heal (or one attempt per healable row); act -> re-probe -> the row re-grades in place in `last-run.json`, receipted |
 | `bin/preflight-state get|set` | The panel's settings (tab, shape, selection) |
 | `bin/preflight-manifest show|add|remove|reset` | The checklist editor's write path |
 | `bin/preflight-update-check` | Typed update state (SOM-DOC-11016) |

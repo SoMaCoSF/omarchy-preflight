@@ -876,3 +876,295 @@ state dir — the same last-run.json the Results tab reads
 — with the chip showing the short face ("NOT READY",
 "READY") and a stale grade when the run is older than a
 day. Nothing else changes; the suite stays green (42).
+
+## v0.4.0 — self-healing for the platform (2026-12-03)
+
+Founder order, 2026-12-03 ~00:06 PT: "it should just heal
+this stuff — when its our platform." The device evidence
+from his 0.3.0 run (PASS 56 · MISSING 6 · UNKNOWN 9):
+tessera, removeyourdata and container graded "installed
+but not enabled" while their panels demonstrably ran; the
+container graded stale at 0.1.0 with only a prose remedy;
+the CLI aliases block graded missing in ~/.bashrc while
+cli-install reported ".bashrc unchanged" (block present).
+Truth before healing: both diagnoses were established
+from source before any heal was built.
+
+### Diagnosis (a) — enablement: the probe read the wrong record, in the wrong shape, at a path the shell does not use
+
+The v0.2.5 rule — the id appears in shell.json plugins[]
+(string entries counted) and not in disabledPlugins[] —
+was recorded as "the shell's own rule, READ-IN-SOURCE in
+the tessera probe (INFOMARCHY-HOOKS §4.2)". That citation
+is circular: INFOMARCHY-HOOKS §4.2's source is our own
+probe. The v0.4.0 rule is read from the shell's own
+source in the fleet's Omarchy checkout
+(`shell/services/PluginRegistry.qml`, `shell/shell.qml`,
+v4.5.0-era), and it differs from the v0.2.5 rule in four
+places, each one sufficient to false-grade a running
+plugin:
+
+1. **Where enablement is recorded depends on the
+   plugin's kinds.** `setEnabled(id, true)` (the act
+   behind `omarchy plugin enable`, which calls the
+   shell's `enablePlugin` IPC) inserts the entry into
+   **`bar.layout.<section>`** when the plugin carries
+   the `bar-widget` kind and is not already on the bar;
+   only a non-bar-widget plugin gets the `plugins[]`
+   entry. Tessera, removeyourdata, container and
+   conversation all carry `bar-widget` — their
+   enablement lives in `bar.layout`, a place the v0.2.5
+   probe never read. The CLI carries no `bar-widget`
+   kind, so its 23:58 PT enable landed in `plugins[]`
+   as an object and the old probe read it correctly —
+   the CLI is the one fleet row the 0.3.0 run did NOT
+   false-grade, and that split is exactly what the two
+   mechanisms predict.
+2. **A string entry in `plugins[]` is invisible to the
+   shell.** `findEntryLocation` matches
+   `canonicalWidgetId(config.plugins[j].id)`; a string
+   has no `.id`, so it canonicalizes to "" and never
+   matches. (In `bar.layout` the opposite holds:
+   `barEntryId` falls back to the entry itself, so a
+   string entry there counts.) The v0.2.5 probe counted
+   `plugins[]` strings as enabled — the manual's
+   "appears somewhere in that file" rule, not the
+   registry's.
+3. **The file the shell reads is gated.** `shell.qml`'s
+   `userConfigPath` is HOME-anchored
+   (`home + "/.config/omarchy/shell.json"` — not the
+   XDG path the probe read), and `applyShellConfig`
+   uses the user file **only if it parses AND carries
+   `"version": 1`**; otherwise the bundled defaults are
+   used wholesale, no merge. A file failing the gate is
+   not the enablement record at all.
+4. **The authoritative reading is the effective
+   config.** `summon()` refuses when `!isEnabled(id)`,
+   and `isEnabled` reads `shellConfigProvider()` — the
+   effective config, which the shell itself serves over
+   IPC as `listShellConfig` ("Returns the effective
+   shell.json content as JSON... for CLI tools that want
+   to inspect the merged state without re-implementing
+   the load logic" — the shell's own comment names this
+   exact use).
+
+**The landed probe (dual reading).** Each fleet row's
+enablement is read twice, independently, and each
+reading is graded by the registry's own rule
+(`_enabled_in_config`: disabledPlugins[] veto first;
+then bar.id, bar.layout entries, plugins[] OBJECT
+entries): (i) the running shell's effective config over
+`omarchy-shell shell listShellConfig`, cached per run;
+(ii) the user file at the shell's HOME-anchored path,
+abstaining with the reason named whenever it is absent,
+unreadable, fails the version:1 gate, or carries no
+plugins list. Agreement grades on the agreed value; a
+single answering source grades with the abstention
+named in the row's basis; **a conflict grades UNKNOWN
+with both readings named in the detail, and no heal is
+offered on it** (the row's stamped state is
+`conflicted`, which the heal table does not match).
+The box's own shell.json bytes were never read from
+this VM — the mechanism above is proven in the shell's
+source and fits every device datum (including which
+rows were NOT false-graded); the founder's next run is
+the device proof, and if the box's shell disagrees with
+its file, the row will say so instead of guessing.
+
+### Diagnosis (b) — aliases: the checker graded a retired generation's stamp; the installer owns the block
+
+The installer lineage is install-aliases.sh
+(SOM-DOC-11035) → install-cli.sh → `cli-panel/bin/
+cli-install` (SOM-DOC-11051). The installer's definition
+(cli-install, read in source): `begin = "# >>>
+somacomarchy aliases"`, `end = "# <<< somacomarchy
+aliases"`, matched by line prefix; a block whose bytes
+match prints "unchanged ~/.bashrc"; a begin marker with
+no later end marker is its error state ("begin marker
+without end marker — untouched", exit 1). The block's
+inner stamp changed across generations — the current
+aliases.sh writes `(SOM-DOC-11051)` inside the markers.
+The checker hard-coded the substring `"somacomarchy
+aliases (SOM-DOC-11035)"`, present only in the retired
+generation's block, so any current install graded
+MISSING while the installer truthfully reported the
+block unchanged; the test fixtures wrote the 11035
+block, so the suite proved the fiction (the same
+fixture-fiction pattern as the pre-v0.2.5 shell.json).
+**The fix unifies on the installer's definition**:
+present iff a line starting with the begin prefix is
+followed by a line starting with the end prefix;
+begin-without-end grades UNKNOWN naming the installer's
+error state. The regression test runs the **real**
+cli-install into a fake HOME twice — the second run
+prints the founder's exact observation, "unchanged
+~/.bashrc" — and the block it wrote grades PASS; both
+stamp generations read as the same block.
+
+### Healing — classes, actuation, boundary
+
+Rows now carry a machine-readable `state` stamped by
+the probes (fleet main rows: not-installed /
+manifest-broken / not-enabled / enabled-drift /
+enabled-current / conflicted / enablement-unknown;
+registration rows: stale-copy; update rows: the
+persisted check's own state; aliases rows:
+present / absent / broken; cli-binaries: not-placed /
+placed-stale / tui-unplaced / current / …).
+`preflightlib.heal_plan` computes a row's `healAction`
+from that state — computed, never declared, so no
+manifest field or operator override can inject one —
+and an offer exists only when its act's argv[0] actually
+resolves on the box. The heal classes:
+
+| Row state | Act (fleet's own verbs, in preference order) | Risk |
+|---|---|---|
+| fleet main, not-installed | `somacomarchy install <id>` if the CLI is on PATH, else the index route `omarchy plugin add <repo> --enable` | sensitive |
+| fleet main, not-enabled (verified, unconflicted) | `omarchy plugin enable <id>` — the shell's own route | act |
+| fleet main, not-enabled AND stale | the update act below (the apply route rescans + enables as it applies) | sensitive |
+| fleet main, enabled-drift (incl. the container at 0.1.0 vs index 0.2.0) | update act | sensitive |
+| registration stale-copy | update act | sensitive |
+| update row, persisted state `available` | update act | sensitive |
+| aliases block absent | `cli-install` (the installer's alias half) | sensitive |
+| CLI command not-placed / placed-stale / TUI unplaced | `cli-install` | sensitive |
+
+The update act prefers the plugin's own `*-update` verb
+in its installed tree (the SOM-DOC-11016 apply verb —
+container-update for the founder's named case), then
+`somacomarchy update <id>`, then the manager's generic
+apply (`manager-install`). No heal act needs a sudo
+prompt, so heals run as direct argv through
+`bin/preflight-heal` — the seed's terminal mediation
+exists for sudo prompts, and the boundary below keeps
+every sudo act out of healing by construction.
+
+`bin/preflight-heal <row-id>` re-probes the row's source
+item fresh, computes the plan from the fresh row (never
+from the saved offer), refuses by name (unknown row /
+not-healable / already-satisfied), runs the act once,
+re-probes from the same authoritative source, and
+patches `last-run.json` in place: the re-probed rows
+replace the saved ones, the healed row carries a
+`healed` note (a failed act states "heal FAILED … exited
+N" on the row), counts and verdict are recomputed with
+the run's own formula, and the heal is appended to the
+run's `heals` list. `--all-platform` (the Results
+header's **Heal all platform items**) snapshots the
+run's offered rows and attempts each exactly once; a row
+an earlier heal already fixed (the two CLI rows share
+one installer) meets a fresh PASS on its attempt and is
+recorded skipped-satisfied, its fresh grade patched into
+the saved run with no heals entry — no act ran for it.
+**One attempt per row per run; no retries, no loops.**
+Every acted heal receipts three ways: a mem record
+(kind panel, `body.heal`) when the mem plugin is present
+with absence stated, a `remedies.jsonl` line plus a
+verdict line, and the `heals` entry above. The panel
+renders a Heal button on any row carrying a healAction
+(including PASS-with-drift rows — the container's case)
+and the boundary text beside Heal-all.
+
+```mermaid
+flowchart LR
+  RUN["run: probes stamp row state"] --> PLAN{"heal_plan(row): platform state?"}
+  PLAN -->|no| NONE["no offer — prose remedy / remedyAction stands"]
+  PLAN -->|yes, argv resolves| OFFER["healAction on the row"]
+  OFFER --> TAP["Heal tap (or Heal all)"]
+  TAP --> ACT["act once: fleet verb, no shell"]
+  ACT --> RE["re-probe from the same source"]
+  RE --> PATCH["row re-grades in place in last-run.json + healed note + heals entry + mem receipt"]
+```
+
+**The boundary, as printed in the panel and here:**
+healing covers the Somacomarchy platform only — the
+fleet index's entries plus the CLI/container/tree items
+the 0.3.0 generator covers. System and toolchain items
+(cargo/rustup, the pinned Chrome, anything sudo or
+third-party) are NEVER auto-healed: `heal_plan` matches
+platform row shapes only, so a system row cannot acquire
+a healAction by construction, and those rows keep
+today's tap-to-run remedyActions untouched. A conflicted
+enablement grade carries no offer, ever.
+
+**Parity companion change.** The skill checker
+(SOM-DOC-11036) carries the identical enablement and
+aliases semantics after this build — the v0.2.5
+precedent: parity binds the two implementations, so the
+disproven rule could not be left standing in the design
+source. Its fleet grades remain the plugin's grades in
+both test environments (asserted by the suite).
+
+### Tests (56, tree + fixture script)
+
+The enablement class is rewritten to the shell's real
+shapes: object entry in plugins[] PASS; bar.layout
+object AND string entries PASS (the device mechanism);
+a plugins[] string entry grades MISSING with the
+correction named; a file failing the version gate
+abstains to UNKNOWN; the IPC reading grades when the
+file abstains; conflicting readings grade UNKNOWN with
+`heal_plan(row) is None` asserted; the disabledPlugins[]
+veto grades from either source; the stale entry-version
+case still never surfaces. The fake-box fixture's
+shell.json is rewritten in the real shape (version: 1,
+bar.layout carrying the three bar-widget plugins,
+plugins[] objects for the rest) and its omarchy-shell
+stub serves the file as listShellConfig; the fixture
+.bashrc carries the current (11051) block. Fixture
+totals unchanged: 79 items, PASS 65 · OPTIONAL 8 ·
+MANUAL 6, exit 0; `tests/run-fixture.sh` prints the
+same. Healing: the stale container heals to current via
+its own verb and re-grades with the heal receipted
+(heals list + remedies.jsonl + the healed note), and a
+second attempt refuses already-satisfied; a verified
+not-enabled forma enables through the stubbed
+`omarchy plugin enable` and flips MISSING → PASS; the
+conflicted box produces no offer and the verb refuses
+by name; heal-all attempts exactly the three platform
+rows of its box, heals two, records the third
+skipped-satisfied, and a second heal-all attempts zero;
+system rows (rust-toolchain, the pinned Chrome, a
+remedyAction-carrying git shape, a conflicted fleet
+shape, a manifest-broken shape) all return None from
+heal_plan. The aliases regression runs the real
+cli-install (above). Panel wiring for heal is asserted
+like remedy's.
+
+**Found red on HEAD bytes, repaired here:** the six
+update-check tests hardcoded version expectations
+relative to installed 0.3.0; the v0.3.1 commit (2f1e427)
+bumped the installed version under them, so they failed
+on pristine HEAD bytes before this build touched
+anything (verified by stash: 6 failures at HEAD, none
+of them in code this build changes). Their fixtures are
+now version-relative (newer = installed with patch+1,
+read from the tree's manifest), which cannot rot at the
+next bump. One intermittent failure was observed once
+in five full-suite runs (fixture counts off by two
+PASS→OPTIONAL, consistent with the fixture's shared
+loopback listeners racing across classes — a design
+that predates this build); it did not reproduce in the
+other four runs, including the final-bytes run below.
+
+**Final bytes:** suite 56/56 green on the tree;
+`tests/run-fixture.sh` clean (above). Fresh-clone run
+recorded at ship.
+
+### Honest remainders
+
+- The box is the acceptance authority: the corrected
+  enablement and the container heal are proven here
+  against the shell's source and stub boxes in its real
+  shapes; the founder's next run on the box is the
+  device proof, and a box whose shell and file disagree
+  will grade UNKNOWN with both readings named rather
+  than heal on a guess.
+- Heal acts are the fleet's verbs as installed; a verb
+  that fails states its exit on the row and in the heal
+  output — preflight does not retry, escalate, or fall
+  back to a second route inside one heal.
+- The CLI v0.2.1 check/update work in the sibling lane
+  was not blocked on and is not required here: heal
+  prefers each plugin's own verbs and the manager's
+  apply, and uses the CLI only when it is already on
+  PATH.

@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+# Ghost Catalog: SOM-DOC-11044 | somacomarchy.preflight | SoMaCoSF
+"""somacomarchy.preflight heal: execute ONE platform heal —
+or, with --all-platform, one heal attempt for every row of
+the last run that carries a heal offer.
+
+  preflight-heal <row-id>
+  preflight-heal --all-platform
+
+A heal is not a remedy. A remedyAction is declared in the
+manifest and runs whatever its entry declares; a healAction
+is COMPUTED by preflightlib.heal_plan from the row's
+machine-readable state, and the computation is the
+platform boundary: only fleet-platform rows (a fleet
+index entry's install / enable / update, a registration
+stale copy, an available update state, the CLI aliases
+block, the CLI command placement) can carry one. System
+and toolchain rows — cargo, the pinned Chrome, anything
+sudo or third-party — never carry one, by construction,
+and keep their tap-to-run remedies.
+
+The flow, per heal:
+
+- The row is graded FRESH (its source manifest item is
+  re-probed), and the plan is computed from that fresh
+  row — never from the saved run's possibly stale offer.
+- A row whose fresh grade is PASS and which carries no
+  plan refuses "already satisfied". A row with no plan
+  refuses "not-healable" by name — a conflicted
+  enablement reading is named as the refusal's reason:
+  a heal never acts on a conflicted grade.
+- The act runs once, with no shell, through the fleet's
+  own verbs (the plugin's own *-update, the CLI's
+  install/update, omarchy plugin add/enable, cli-install).
+  ONE attempt per row per run: no retries, no loops.
+- The same item is re-probed from the same authoritative
+  source, and last-run.json is patched in place: the
+  re-probed rows replace the saved ones, the healed row
+  carries a "healed" note (or a "heal FAILED" note with
+  the act's exit), counts and verdict are recomputed,
+  and the heal is appended to the run's heals list.
+- Every heal receipts: one imbuuid-mem record (kind
+  panel, body.heal) when the mem plugin is present, with
+  absence stated, plus the panel's remedies.jsonl and a
+  verdict line.
+
+--all-platform takes the healable row ids from the last
+run as a snapshot and attempts each exactly once, in run
+order; a row an earlier heal already fixed answers
+"already satisfied" on its fresh probe and is recorded
+as skipped, not re-acted on.
+
+Exit: 0 when the act ran and exited 0 (heal-all: when
+every attempted act exited 0); 1 when an act ran and
+exited non-zero (or could not start / timed out); 2 on
+usage, an unknown row, a not-healable row, or a manifest
+error; 3 on the already-satisfied refusal. Every outcome
+is one JSON object on stdout, never a traceback.
+"""
+
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import preflightlib as lib  # noqa: E402
+
+
+def source_item_id(row_id):
+    """The manifest item whose probe produces this row:
+    generator rows name their generator, seed rows are
+    their own item."""
+    if row_id.startswith("fleet-plugins:"):
+        return "fleet-plugins"
+    if row_id.startswith("aliases-block"):
+        return "aliases-block"
+    return row_id
+
+
+def heal_one(manifest, row_id):
+    """One heal attempt for one row. Returns (output, exit
+    code). The caller passes an id, never a command: the
+    act comes from heal_plan over a fresh probe."""
+    item = lib.find_item(manifest, source_item_id(row_id))
+    if item is None:
+        return {
+            "error": "unknown row id %r — heals are "
+                     "computed for rows a run produces, and "
+                     "no manifest item produces that row"
+                     % row_id,
+            "refusal": "unknown-row", "id": row_id,
+        }, 2
+    rows = lib.run_one(item)
+    row = next((r for r in rows if r["id"] == row_id), None)
+    if row is None:
+        return {
+            "error": "row %r is not produced by a fresh "
+                     "probe of %r on this box (the fleet "
+                     "index or the box changed since the "
+                     "run) — re-run the checks"
+                     % (row_id, item["id"]),
+            "refusal": "unknown-row", "id": row_id,
+        }, 2
+    plan = lib.heal_plan(row)
+    if plan is None:
+        if row["grade"] == "PASS":
+            # No act runs, but the fresh grade is the
+            # truth the verb just read: patch it into the
+            # saved run so a row healed as another heal's
+            # side effect does not keep its stale grade
+            # (and its stale offer) in last-run.json.
+            lib.patch_last_run(rows)
+            return {
+                "error": "already satisfied — row %r "
+                         "currently grades PASS and carries "
+                         "no healable state" % row_id,
+                "refusal": "already-satisfied", "id": row_id,
+                "before": row["grade"],
+            }, 3
+        reason = "its state (%s) is not a platform state " \
+                 "the heal table covers" % row.get("state")
+        if row.get("state") == "conflicted":
+            reason = "its enablement reading is " \
+                     "conflicted — %s — and a heal never " \
+                     "acts on a conflicted grade" \
+                     % row.get("detail", "")
+        return {
+            "error": "row %r is not healable: %s"
+                     % (row_id, reason),
+            "refusal": "not-healable", "id": row_id,
+            "before": row["grade"],
+        }, 2
+
+    before = row["grade"]
+    outcome = lib.run_action(plan["verb"])
+
+    after_rows = lib.run_one(item)
+    after_row = next((r for r in after_rows
+                      if r["id"] == row_id), None)
+    after = after_row["grade"] if after_row else "UNKNOWN"
+    after_detail = after_row["detail"] if after_row else ""
+
+    record = {
+        "ts": lib.now_iso(),
+        "id": row_id,
+        "heal": {
+            "label": plan.get("label", ""),
+            "risk": plan.get("risk", ""),
+            "verb": plan["verb"],
+        },
+        "before": before,
+        "actionExit": outcome["exit"],
+        "after": after,
+    }
+    record["memReceipt"] = lib.write_heal_receipt(record)
+    lib.persist_heal(record)
+    patched = lib.patch_last_run(after_rows, record)
+
+    return {
+        "tool": "omarchy-preflight",
+        "plugin": lib.PLUGIN_ID,
+        "kind": "heal",
+        "id": row_id,
+        "label": row.get("label", row_id),
+        "action": {
+            "label": plan.get("label", ""),
+            "risk": plan.get("risk", ""),
+            "verb": plan["verb"],
+        },
+        "before": before,
+        "beforeDetail": row.get("detail", ""),
+        "actionExit": outcome["exit"],
+        "actionTimedOut": outcome["timedOut"],
+        "actionOutputTail": outcome["stdoutTail"],
+        "actionStderrTail": outcome["stderrTail"],
+        "after": after,
+        "afterDetail": after_detail,
+        "changed": before != after,
+        "healed": outcome["exit"] == 0 and after == "PASS",
+        "runPatched": patched is not None,
+        "memReceipt": record["memReceipt"],
+        "ts": record["ts"],
+    }, (0 if outcome["exit"] == 0 else 1)
+
+
+def heal_all(manifest):
+    run = lib.load_last_run()
+    if run is None or not isinstance(run.get("items"), list):
+        print(json.dumps({
+            "error": "no last run to heal from — run the "
+                     "checks first",
+            "refusal": "no-run"}))
+        return 2
+    ids = [r["id"] for r in run["items"]
+           if r.get("healAction")]
+    results = []
+    worst = 0
+    for row_id in ids:
+        out, rc = heal_one(manifest, row_id)
+        if rc == 3:
+            out = dict(out)
+            out["skipped"] = "already satisfied on its " \
+                             "fresh probe — one attempt " \
+                             "per row, never re-acted on"
+            rc = 0
+        elif rc != 0:
+            worst = 1
+        results.append(out)
+    print(json.dumps({
+        "tool": "omarchy-preflight",
+        "plugin": lib.PLUGIN_ID,
+        "kind": "heal-all",
+        "attempted": len(ids),
+        "healed": [r["id"] for r in results
+                   if r.get("healed")],
+        "results": results,
+        "ts": lib.now_iso(),
+    }, indent=1))
+    return worst
+
+
+def main(argv):
+    args = argv[1:]
+    try:
+        manifest, _source = lib.load_manifest()
+    except lib.ManifestError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 2
+    if args == ["--all-platform"]:
+        return heal_all(manifest)
+    if len(args) != 1:
+        print(json.dumps({
+            "error": "usage: preflight-heal <row-id> | "
+                     "--all-platform"}))
+        return 2
+    out, rc = heal_one(manifest, args[0])
+    print(json.dumps(out, indent=1))
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

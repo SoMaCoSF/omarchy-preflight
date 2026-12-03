@@ -56,6 +56,22 @@ import qs.Commons
 // Sensitive (install-class) buttons render distinct and the
 // tap is the authorization; entries whose remedy is
 // genuinely manual declare no action and show no button.
+//
+// Healing (v0.4.0): a platform row's healAction is not
+// declared — it is computed by the runner from the row's
+// graded state, and only for the Somacomarchy platform:
+// fleet plugins (install / enable / update), their
+// registration and update-state rows, the CLI aliases
+// block and the CLI command placement. Its button calls
+// bin/preflight-heal, which acts once through the fleet's
+// own verbs, re-probes from the same source, and re-grades
+// the row in place with a healed note and a receipt; the
+// Results header carries "Heal all platform items" for
+// the whole set, one attempt per row. System and toolchain
+// items (cargo/rustup, the pinned Chrome, anything sudo or
+// third-party) NEVER heal — they keep their tap-to-run
+// remedy actions above. A conflicted enablement grade
+// carries no heal button: a heal never acts on a conflict.
 Item {
   id: root
 
@@ -76,6 +92,7 @@ Item {
   readonly property string statePath: pluginDir + "bin/preflight-state"
   readonly property string runPath: pluginDir + "bin/preflight-run"
   readonly property string remedyPath: pluginDir + "bin/preflight-remedy"
+  readonly property string healPath: pluginDir + "bin/preflight-heal"
   readonly property string manifestPath: pluginDir + "bin/preflight-manifest"
   readonly property string docsPath: pluginDir + "bin/preflight-docs"
   readonly property string updateCheckPath: pluginDir + "bin/preflight-update-check"
@@ -100,6 +117,10 @@ Item {
   property bool remedyBusy: false
   property string remedyRunningId: ""
   property var remedyResults: ({})
+  property bool healBusy: false
+  property string healRunningId: ""
+  property var healResults: ({})
+  property string healAllNote: ""
 
   // Docs seat state.
   property var docsList: []
@@ -224,6 +245,38 @@ Item {
     if (r.error) return "remedy refused: " + String(r.error)
     return "remedy ran: " + String(r.before || "?") + " -> "
       + String(r.after || "?")
+      + (r.changed ? "" : " (grade unchanged)")
+      + " · action exit "
+      + (r.actionExit === null || r.actionExit === undefined
+         ? "none" : String(r.actionExit))
+      + " · memory receipt: "
+      + (String(r.memReceipt || "").indexOf("written") === 0
+         ? "written" : "absent")
+  }
+
+  function runHeal(id) {
+    if (healBusy || running) return
+    healBusy = true
+    healRunningId = id
+    healProcess.command = [root.healPath, id]
+    healProcess.running = true
+  }
+
+  function runHealAll() {
+    if (healBusy || running) return
+    healBusy = true
+    healRunningId = "__all__"
+    root.healAllNote = ""
+    healAllProcess.running = true
+  }
+
+  function healResultText(id) {
+    var r = root.healResults[id]
+    if (!r) return ""
+    if (r.error) return "heal refused: " + String(r.error)
+    if (r.skipped) return "heal skipped: " + String(r.skipped)
+    return (r.healed ? "healed: " : "heal ran: ")
+      + String(r.before || "?") + " -> " + String(r.after || "?")
       + (r.changed ? "" : " (grade unchanged)")
       + " · action exit "
       + (r.actionExit === null || r.actionExit === undefined
@@ -393,6 +446,72 @@ Item {
           failed[id] = { "error": "the remedy verb returned no "
             + "readable result" }
           root.remedyResults = failed
+        }
+        probe.refresh()
+      }
+    }
+  }
+
+  Process {
+    id: healProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var id = root.healRunningId
+        root.healBusy = false
+        root.healRunningId = ""
+        try {
+          var parsed = JSON.parse(String(text || ""))
+          if (parsed && (parsed.id || parsed.error)) {
+            var next = {}
+            for (var k in root.healResults)
+              next[k] = root.healResults[k]
+            next[parsed.id || id] = parsed
+            root.healResults = next
+          }
+        } catch (e) {
+          var failed = {}
+          for (var k2 in root.healResults)
+            failed[k2] = root.healResults[k2]
+          failed[id] = { "error": "the heal verb returned no "
+            + "readable result" }
+          root.healResults = failed
+        }
+        probe.refresh()
+      }
+    }
+  }
+
+  Process {
+    id: healAllProcess
+    running: false
+    command: [root.healPath, "--all-platform"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.healBusy = false
+        root.healRunningId = ""
+        try {
+          var parsed = JSON.parse(String(text || ""))
+          if (parsed && parsed.results) {
+            var next = {}
+            for (var k in root.healResults)
+              next[k] = root.healResults[k]
+            for (var i = 0; i < parsed.results.length; i++)
+              next[String(parsed.results[i].id || "")] = parsed.results[i]
+            root.healResults = next
+            root.healAllNote = "heal all: "
+              + String((parsed.healed || []).length)
+              + " of " + String(parsed.attempted || 0)
+              + " platform item(s) healed — one attempt each, "
+              + "receipts in the run's heals list"
+          } else {
+            root.healAllNote = "heal all refused: "
+              + String((parsed && parsed.error) || "no readable result")
+          }
+        } catch (e) {
+          root.healAllNote = "heal all returned no readable result"
         }
         probe.refresh()
       }
@@ -597,7 +716,10 @@ Item {
               + "on the Checks tab, edit what the checker checks on the Manifest "
               + "tab. A run installs and starts nothing; where a miss declares "
               + "a remedy action, its button on the Results tab runs exactly "
-              + "what the checklist declares."
+              + "what the checklist declares. Platform rows can also heal: "
+              + "their Heal button (and Heal all platform items) acts through "
+              + "the fleet's own verbs and re-grades the row in place. System "
+              + "and toolchain items never heal — remedies only."
             color: Qt.darker(Color.foreground, 1.4)
             font.pixelSize: Style.font.caption
             wrapMode: Text.Wrap
@@ -804,6 +926,57 @@ Item {
               wrapMode: Text.Wrap
             }
 
+            ColumnLayout {
+              Layout.fillWidth: true
+              spacing: Style.space(4)
+              visible: !!probe.lastRun
+                && (probe.lastRun.healFloat || 0) > 0
+
+              RowLayout {
+                Layout.fillWidth: true
+                spacing: Style.space(6)
+
+                Button {
+                  text: root.healBusy
+                      && root.healRunningId === "__all__"
+                    ? "Healing…"
+                    : "Heal all platform items"
+                  enabled: !root.healBusy && !root.running
+                  onClicked: root.runHealAll()
+                }
+                Text {
+                  Layout.fillWidth: true
+                  text: String(probe.lastRun
+                        ? (probe.lastRun.healFloat || 0) : 0)
+                    + " platform item(s) can heal — one attempt "
+                    + "each, every heal re-probes and receipts"
+                  color: Qt.darker(Color.foreground, 1.4)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+              }
+              Text {
+                Layout.fillWidth: true
+                visible: !!root.healAllNote
+                text: String(root.healAllNote || "")
+                color: Qt.darker(Color.foreground, 1.3)
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.Wrap
+              }
+              Text {
+                Layout.fillWidth: true
+                text: "Healing covers the Somacomarchy platform "
+                  + "only — fleet plugins, the CLI, the container "
+                  + "and their records. System and toolchain items "
+                  + "(cargo/rustup, the pinned Chrome, anything "
+                  + "sudo or third-party) are never auto-healed; "
+                  + "they keep their tap-to-run remedy actions."
+                color: Qt.darker(Color.foreground, 1.5)
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.Wrap
+              }
+            }
+
             Repeater {
               model: probe.lastRun && probe.lastRun.items
                 ? probe.lastRun.items : []
@@ -891,6 +1064,52 @@ Item {
                   Layout.fillWidth: true
                   visible: !!root.remedyResults[String(modelData.id || "")]
                   text: root.remedyResultText(String(modelData.id || ""))
+                  color: Qt.darker(Color.foreground, 1.3)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+                RowLayout {
+                  Layout.fillWidth: true
+                  spacing: Style.space(6)
+                  visible: !!modelData.healAction
+
+                  Button {
+                    text: root.healBusy
+                        && root.healRunningId === String(modelData.id)
+                      ? "Healing…"
+                      : String((modelData.healAction || {}).label
+                               || "Heal")
+                    enabled: !root.healBusy && !root.running
+                    font.bold: (modelData.healAction || {}).risk
+                      === "sensitive"
+                    palette.buttonText: (modelData.healAction || {}).risk
+                        === "sensitive"
+                      ? "#c0392b" : Color.foreground
+                    onClicked: root.runHeal(String(modelData.id))
+                  }
+                  Text {
+                    Layout.fillWidth: true
+                    visible: (modelData.healAction || {}).risk
+                      === "sensitive"
+                    text: "platform heal — the tap is the authorization"
+                    color: "#c0392b"
+                    font.pixelSize: Style.font.caption
+                    wrapMode: Text.Wrap
+                  }
+                }
+                Text {
+                  Layout.fillWidth: true
+                  visible: !!modelData.healAction
+                    && !!(modelData.healAction || {}).note
+                  text: String((modelData.healAction || {}).note || "")
+                  color: Qt.darker(Color.foreground, 1.5)
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  Layout.fillWidth: true
+                  visible: !!root.healResults[String(modelData.id || "")]
+                  text: root.healResultText(String(modelData.id || ""))
                   color: Qt.darker(Color.foreground, 1.3)
                   font.pixelSize: Style.font.caption
                   wrapMode: Text.Wrap

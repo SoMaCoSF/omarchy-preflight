@@ -55,6 +55,28 @@ the CLI's hand-kept panel table went stale the night the
 container joined the fleet, and the pre-v0.2.5 fixture
 proved a fictional shell.json shape — coverage derived
 from the fleet's own records rots neither way.
+
+v0.4.0 — truth before healing, then healing for the
+platform only. Enablement is read from the shell's own
+sources under the shell's own rule (PluginRegistry.qml,
+read in source): the running shell's effective config
+over `shell listShellConfig`, cross-checked against the
+user shell.json at the shell's HOME-anchored path under
+its version:1 gate; the two readings agreeing grades,
+conflicting grades UNKNOWN with both named. The aliases
+block is graded by the installer's own marker rule
+(cli-install's begin/end prefixes), not by a stamp
+substring from a retired generation. Rows carry a
+machine-readable `state`, and heal_plan() — the single
+place the platform boundary is enforced — computes a
+healAction for platform states only: fleet install /
+enable / update, registration stale-copy, the aliases
+block, the CLI placement. bin/preflight-heal executes
+one heal (act → re-probe from the same source → the row
+re-grades in place in last-run.json with a healed note),
+receipts it (mem body.heal + remedies.jsonl + the run's
+heals list), and never retries: one attempt per row per
+run. System/toolchain rows never gain a healAction.
 """
 
 import datetime
@@ -525,66 +547,215 @@ def is_selected(state, item_id):
 # Most return exactly one; the two generators (fleet-plugins,
 # aliases-block) return one per expanded entry.
 
+def shell_config_path():
+    """The shell's user config path, exactly as shell.qml
+    computes it: home + "/.config/omarchy/shell.json"
+    (shell.qml userConfigPath). HOME-anchored, NOT the XDG
+    path — the two agree only while XDG_CONFIG_HOME is
+    unset, and the shell never reads the XDG one."""
+    return os.path.join(home(), ".config", "omarchy",
+                        "shell.json")
+
+
+def _enabled_in_config(config, pid, kinds=()):
+    """PluginRegistry.isEnabled + findEntryLocation
+    (shell/services/PluginRegistry.qml, read in source
+    2026-12-03), applied to ONE config object:
+
+    - kinds exactly ["bar"]: the bar.id rule only (a bar
+      is enabled iff it is the selected bar; a missing
+      bar.id selects the built-in omarchy.bar).
+    - pid in disabledPlugins[]: False (the veto is read
+      first, as the registry reads it).
+    - otherwise found iff: bar.id == pid, OR any
+      bar.layout.* entry names pid (barEntryId: an object
+      entry's .id, else the entry itself — so a STRING
+      entry in bar.layout counts), OR any plugins[] entry
+      that is an OBJECT carrying .id == pid. A string
+      entry in plugins[] is invisible to the shell: the
+      registry reads entry.id, which a string does not
+      carry (canonicalWidgetId(undefined) is "").
+
+    This is the rule the v0.2.5 probe got wrong in two
+    places: it read plugins[] only (bar.layout is where
+    setEnabled actually puts a bar-widget plugin — and
+    tessera, removeyourdata, container and conversation
+    all carry the bar-widget kind), and it counted
+    plugins[] string entries the shell cannot see.
+    Returns True/False, or None when the config is not an
+    object at all."""
+    if not isinstance(config, dict):
+        return None
+    if list(kinds or ()) == ["bar"]:
+        bar = config.get("bar")
+        sel = bar.get("id") if isinstance(bar, dict) else None
+        return (sel or "omarchy.bar") == pid
+    disabled = config.get("disabledPlugins")
+    if isinstance(disabled, list) and pid in disabled:
+        return False
+    bar = config.get("bar")
+    if isinstance(bar, dict):
+        if bar.get("id") == pid:
+            return True
+        layout = bar.get("layout")
+        if isinstance(layout, dict):
+            for entries in layout.values():
+                if not isinstance(entries, list):
+                    continue
+                for entry in entries:
+                    eid = entry.get("id") \
+                        if isinstance(entry, dict) else entry
+                    if eid == pid:
+                        return True
+    plugins = config.get("plugins")
+    if isinstance(plugins, list):
+        for entry in plugins:
+            if isinstance(entry, dict) \
+                    and entry.get("id") == pid:
+                return True
+    return False
+
+
+def _shell_file_reading(pid, kinds=()):
+    """(value|None, why) — the enablement reading of the
+    user shell.json at the shell's own path. The file
+    answers only when the shell itself would run on it:
+    applyShellConfig (shell.qml) uses the user file only
+    if it parses AND carries "version": 1, and otherwise
+    runs on the bundled defaults wholesale — a file that
+    fails the gate is not the enablement record, so the
+    reading abstains and names why. A gated file with no
+    plugins list abstains too: every file the shell has
+    ever persisted carries one (persistShellConfig stamps
+    version 1 and ensureConfigShape supplies the list)."""
+    path = shell_config_path()
+    data = read_json_file(path)
+    if not isinstance(data, dict):
+        return None, "the user shell.json at %s is absent " \
+                     "or unreadable" % path
+    if data.get("version") != 1:
+        return None, "the user shell.json at %s carries " \
+                     "no \"version\": 1 — the shell discards " \
+                     "such a file and runs on its bundled " \
+                     "defaults, so the file cannot answer" \
+                     % path
+    if not isinstance(data.get("plugins"), list):
+        return None, "the user shell.json at %s records " \
+                     "no plugins list, so it cannot answer" \
+                     % path
+    return _enabled_in_config(data, pid, kinds), None
+
+
 class Ctx:
     """Per-run shared reads, so the fleet section does not
     re-read shell.json and the index for every row."""
 
     def __init__(self):
-        self._shell_json = ...
+        self._shell_ipc = ...
         self._fleet = ...
 
-    def shell_json(self):
-        if self._shell_json is ...:
-            self._shell_json = read_json_file(
-                os.path.join(xdg_config(), "omarchy", "shell.json"))
-        return self._shell_json
+    def shell_config_ipc(self):
+        """(config|None, why) — the running shell's
+        EFFECTIVE config, asked over the shell's own IPC:
+        `omarchy-shell shell listShellConfig` returns
+        JSON.stringify(shellConfig), the exact object
+        PluginRegistry.isEnabled reads (shell.qml). Cached
+        per run: one question per run, however many rows
+        grade from the answer."""
+        if self._shell_ipc is ...:
+            if not shutil.which("omarchy-shell"):
+                self._shell_ipc = (
+                    None, "omarchy-shell is not on PATH, so "
+                          "the running shell could not be "
+                          "asked")
+            else:
+                r = run_cmd(["omarchy-shell", "shell",
+                             "listShellConfig"], timeout=8)
+                if r is None or r[0] != 0 or not r[1]:
+                    self._shell_ipc = (
+                        None, "the shell did not answer "
+                              "listShellConfig")
+                else:
+                    try:
+                        data = json.loads(r[1])
+                    except Exception:
+                        data = None
+                    if isinstance(data, dict):
+                        self._shell_ipc = (data, None)
+                    else:
+                        self._shell_ipc = (
+                            None, "the shell's "
+                                  "listShellConfig answer "
+                                  "was not a JSON object")
+        return self._shell_ipc
 
-    def shell_enabled(self, pid):
-        """True/False per the shell's own enablement record;
-        None when shell.json cannot answer (see
-        shell_enabled_why). The shell's rule, recorded
-        READ-IN-SOURCE in the tessera probe (INFOMARCHY-HOOKS
-        §4.2): the id appears in shell.json plugins[] and not
-        in disabledPlugins[]. plugins[] entries are id strings
-        or objects carrying an id; the id never appears as a
-        dict key, so the pre-v0.2.5 key-walk graded every
-        enabled plugin disabled — including this panel grading
-        itself while it ran (device run, 2026-12-02 23:39 PT).
-        A shell.json with no plugins list cannot answer, so
-        that absence is None: the state is never guessed from
-        the file's other keys, and never graded MISSING on a
-        guessed source."""
-        value, _why = self._shell_enabled(pid)
+    def shell_enabled_basis(self, pid, kinds=()):
+        """(value|None, basis, conflict) — the v0.4.0 dual
+        reading. The running shell's effective config and
+        the user file (under the shell's version gate) are
+        read independently, and each is graded by the
+        registry's own rule (_enabled_in_config). Agreement
+        grades on the agreed value; a single answering
+        source grades with the abstention named in the
+        basis; a CONFLICT grades nothing — value None with
+        conflict True, and the caller grades UNKNOWN with
+        both readings named. A heal is never offered on a
+        conflicted reading (heal_plan keys off the row's
+        stamped state, and a conflict stamps no healable
+        state)."""
+        ipc_config, ipc_why = self.shell_config_ipc()
+        ipc_v = _enabled_in_config(ipc_config, pid, kinds) \
+            if ipc_config is not None else None
+        file_v, file_why = _shell_file_reading(pid, kinds)
+        if ipc_v is not None and file_v is not None:
+            if ipc_v == file_v:
+                return ipc_v, "the running shell's " \
+                    "effective config and the user " \
+                    "shell.json agree", False
+            return None, "the running shell's effective " \
+                "config says %s, the user shell.json " \
+                "says %s" % (
+                    "enabled" if ipc_v else "not enabled",
+                    "enabled" if file_v else "not enabled"), True
+        if ipc_v is not None:
+            return ipc_v, "the running shell's effective " \
+                "config (shell listShellConfig); the file " \
+                "reading abstained: %s" % file_why, False
+        if file_v is not None:
+            return file_v, "the user shell.json (graded " \
+                "by the shell's own rule); the shell " \
+                "could not be asked: %s" % ipc_why, False
+        return None, "neither source could answer — the " \
+            "shell: %s; the file: %s" % (ipc_why, file_why), \
+            False
+
+    def shell_enabled(self, pid, kinds=()):
+        """True/False per the shell's own enablement rule,
+        from the dual reading; None when neither source can
+        answer or the two conflict (see
+        shell_enabled_basis). The pre-v0.4.0 rule — the id
+        appears in shell.json plugins[] (string entries
+        counted) and not in disabledPlugins[] — graded the
+        founder's running bar-widget plugins MISSING on
+        the 0.3.0 device run (2026-12-03 00:05 PT):
+        setEnabled records a bar-widget plugin's
+        enablement in bar.layout, never in plugins[], and
+        plugins[] string entries are invisible to the
+        shell. v0.2.5's docstring claim that the old rule
+        was "the shell's own rule, recorded in the tessera
+        probe" was circular — INFOMARCHY-HOOKS §4.2 cites
+        our own probe as its source. The rule now comes
+        from the shell's source itself."""
+        value, _basis, _conflict = self.shell_enabled_basis(
+            pid, kinds)
         return value
 
-    def shell_enabled_why(self, pid):
+    def shell_enabled_why(self, pid, kinds=()):
         """Why shell_enabled could not answer, for the row's
         detail line; None when it could."""
-        value, why = self._shell_enabled(pid)
-        return None if value is not None else why
-
-    def _shell_enabled(self, pid):
-        data = self.shell_json()
-        if not isinstance(data, dict):
-            return None, "shell.json is absent or unreadable"
-        plugins = data.get("plugins")
-        if not isinstance(plugins, list):
-            return None, "shell.json records no plugins list"
-
-        def entry_id(entry):
-            if isinstance(entry, str):
-                return entry
-            if isinstance(entry, dict):
-                return entry.get("id")
-            return None
-
-        if not any(entry_id(e) == pid for e in plugins):
-            return False, None
-        disabled = data.get("disabledPlugins")
-        if isinstance(disabled, list) and any(
-                entry_id(e) == pid for e in disabled):
-            return False, None
-        return True, None
+        value, basis, _conflict = self.shell_enabled_basis(
+            pid, kinds)
+        return None if value is not None else basis
 
     def fleet_index(self):
         """(entries, origin-label) — the manager's fetched index
@@ -1005,7 +1176,7 @@ def _fleet_registration_row(gen, e, pid, pdir, ctx):
                 "the published clone's chat-surface.json is "
                 "unreadable, so the published side cannot be "
                 "graded", source=src)
-        return _aspect(
+        row = _aspect(
             gen, "registration", "registration", "OPTIONAL",
             "stale copy: the published tree carries a "
             "registration (surface %s) this installed copy "
@@ -1015,6 +1186,9 @@ def _fleet_registration_row(gen, e, pid, pdir, ctx):
                    "update %s) and the registration lands with "
                    "it." % pid,
             source=src)
+        row["state"] = "stale-copy"
+        row["pid"] = pid
+        return row
     if os.path.isdir(clone):
         detail = "no registration published — the published " \
                  "tree carries no chat-surface.json; not a " \
@@ -1088,20 +1262,26 @@ def _fleet_update_row(gen, pid, pdir, ctx):
             source=src)
     state_file = os.path.join(paths[0], "update-check.json")
     if not os.path.isfile(state_file):
-        return _aspect(
+        row = _aspect(
             gen, "update", "update check", "OPTIONAL",
             "no update check has run from this panel yet; "
             "bin/%s persists its result to %s"
             % (verb, state_file), source=src)
+        row["state"] = "never-checked"
+        row["pid"] = pid
+        return row
     data = read_json_file(state_file)
     if not isinstance(data, dict):
-        return _aspect(
+        row = _aspect(
             gen, "update", "update check", "UNKNOWN",
             "update-check.json is present at %s but "
             "unreadable, so the persisted state cannot be "
             "graded" % state_file, source=src)
+        row["state"] = "unreadable"
+        row["pid"] = pid
+        return row
     plugin = data.get("plugin") or {}
-    return _aspect(
+    row = _aspect(
         gen, "update", "update check", "PASS",
         "last update check %s: %s (installed %s, latest %s)"
         % (data.get("checkedAt", "at an unrecorded time"),
@@ -1109,6 +1289,9 @@ def _fleet_update_row(gen, pid, pdir, ctx):
            plugin.get("current", "?"),
            plugin.get("latest", "?")),
         source=src)
+    row["state"] = data.get("state", plugin.get("state", ""))
+    row["pid"] = pid
+    return row
 
 
 def _fleet_backups_row(gen, pid, pdir, ctx):
@@ -1219,17 +1402,21 @@ def probe_fleet_plugins(item, ctx):
         pdir = os.path.join(pdir_root, pid)
         man = read_json_file(os.path.join(pdir, "manifest.json"))
         if not os.path.isdir(pdir):
-            out.append(result(
+            row = result(
                 gen, "MISSING", "not installed",
                 remedy="Run: somacomarchy install %s — or "
                        "the index route: %s"
                        % (pid, e.get("install") or
                           ("omarchy plugin add %s --enable"
                            % repo)),
-                source="fleet.json install route (SOM-DOC-11025)"))
+                source="fleet.json install route (SOM-DOC-11025)")
+            row["state"] = "not-installed"
+            row["pid"] = pid
+            row["repo"] = repo
+            out.append(row)
             continue
         if not isinstance(man, dict) or man.get("id") != pid:
-            out.append(result(
+            row = result(
                 gen, "MISSING",
                 "installed folder exists but its manifest is "
                 "unreadable or names another id; a partial "
@@ -1238,10 +1425,16 @@ def probe_fleet_plugins(item, ctx):
                        "plugin settings and re-add: %s"
                        % (pid, e.get("install") or repo),
                 source="the manifest-validated install check "
-                       "(SOM-DOC-11006 P3)"))
+                       "(SOM-DOC-11006 P3)")
+            row["state"] = "manifest-broken"
+            row["pid"] = pid
+            row["repo"] = repo
+            out.append(row)
             continue
         got_ver = man.get("version")
-        en = ctx.shell_enabled(pid)
+        kinds = man.get("kinds")
+        en, basis, conflict = ctx.shell_enabled_basis(
+            pid, kinds if isinstance(kinds, list) else ())
         drift = ""
         if want_ver and got_ver and str(want_ver) != str(got_ver):
             drift = " — version drift: installed %s, index " \
@@ -1256,33 +1449,58 @@ def probe_fleet_plugins(item, ctx):
                        "the manager to close version drift " \
                        "(SOM-DOC-11016)." if has_drift else ""
         src = "installed manifest (version authority) + " \
-              "shell.json plugins[] minus disabledPlugins[] " \
-              "(the shell's enablement rule, recorded in the " \
-              "tessera probe; SOM-DOC-11027)"
+              "enablement from the dual reading: the running " \
+              "shell's effective config (shell " \
+              "listShellConfig) cross-checked against the " \
+              "user shell.json at ~/.config/omarchy/" \
+              "shell.json, both graded by PluginRegistry." \
+              "isEnabled/findEntryLocation read in the " \
+              "shell's own source (SOM-DOC-11044 v0.4.0)"
         if origin:
             src += "; versions graded against %s" % origin
+
+        def stamped(row, state):
+            row["state"] = state
+            row["pid"] = pid
+            row["repo"] = repo
+            row["installedVersion"] = got_ver
+            row["indexVersion"] = want_ver
+            return row
+
         if en is True:
-            out.append(result(gen, "PASS",
-                              "installed %s, enabled%s"
-                              % (got_ver, drift),
-                              remedy=drift_remedy, source=src))
+            out.append(stamped(result(
+                gen, "PASS",
+                "installed %s, enabled (per %s)%s"
+                % (got_ver, basis, drift),
+                remedy=drift_remedy, source=src),
+                "enabled-drift" if has_drift
+                else "enabled-current"))
         elif en is False:
-            out.append(result(
+            out.append(stamped(result(
                 gen, "MISSING",
-                "installed %s but not enabled: the id is not "
-                "in shell.json plugins[], or it is in "
-                "disabledPlugins[]%s" % (got_ver, drift),
+                "installed %s but not enabled (per %s): no "
+                "plugins[] object entry and no bar.layout "
+                "entry names it, or disabledPlugins[] "
+                "vetoes it%s" % (got_ver, basis, drift),
                 remedy="Run: omarchy plugin enable %s (the "
                        "manager's install path runs rescanPlugins "
                        "first, SOM-DOC-11027)." % pid,
-                source=src))
+                source=src), "not-enabled"))
+        elif conflict:
+            out.append(stamped(result(
+                gen, "UNKNOWN",
+                "installed %s; enablement conflict — %s — "
+                "so the enabled state is not graded, and "
+                "no heal is offered on a conflict%s"
+                % (got_ver, basis, drift),
+                remedy="", source=src), "conflicted"))
         else:
-            out.append(result(
+            out.append(stamped(result(
                 gen, "UNKNOWN",
                 "installed %s; %s, so the enabled state is "
-                "not graded%s"
-                % (got_ver, ctx.shell_enabled_why(pid), drift),
-                remedy="", source=src))
+                "not graded%s" % (got_ver, basis, drift),
+                remedy="", source=src),
+                "enablement-unknown"))
         out.extend(_fleet_aspect_rows(gen, e, pid, pdir, ctx))
     return out
 
@@ -1374,10 +1592,41 @@ def probe_forma_install(item, ctx):
                    "is no engine to check", remedy="")]
 
 
+ALIAS_BEGIN = "# >>> somacomarchy aliases"
+ALIAS_END = "# <<< somacomarchy aliases"
+
+
+def alias_block_state(text):
+    """The installer's own definition of the block
+    (cli-install, SOM-DOC-11051 — the block's owner): the
+    block is present iff a line starting with the begin
+    prefix is followed by a line starting with the end
+    prefix, both matched by startswith. A begin marker
+    with no later end marker is the installer's own error
+    state ("begin marker without end marker — untouched").
+    The stamp line inside the markers is NOT the contract:
+    it changed across generations (SOM-DOC-11035 in the
+    retired install-aliases.sh block, SOM-DOC-11051 in the
+    current cli-install block), and the pre-v0.4.0 checker
+    hard-coded the retired generation's stamp as a
+    substring — so on the founder's box cli-install
+    reported ".bashrc unchanged" (block present, byte-
+    identical) while the checker graded the block MISSING
+    (device run, 2026-12-03 00:05 PT). Returns "present",
+    "broken", or "absent"."""
+    begin_at = None
+    for i, line in enumerate(text.splitlines()):
+        if begin_at is None and line.startswith(ALIAS_BEGIN):
+            begin_at = i
+        elif begin_at is not None and line.startswith(
+                ALIAS_END):
+            return "present"
+    return "broken" if begin_at is not None else "absent"
+
+
 def probe_aliases_block(item, ctx):
     found_rc = False
     out = []
-    marker = "somacomarchy aliases (SOM-DOC-11035)"
     for rcname in (".bashrc", ".zshrc"):
         rc = os.path.join(home(), rcname)
         if not os.path.isfile(rc):
@@ -1390,15 +1639,27 @@ def probe_aliases_block(item, ctx):
                         errors="replace").read()
         except Exception:
             text = ""
-        if marker in text:
-            out.append(result(
+        state = alias_block_state(text)
+        if state == "present":
+            row = result(
                 gen, "PASS",
                 "the marker-delimited fleet alias block is "
-                "present", remedy=""))
+                "present (the installer's begin/end marker "
+                "pair)", remedy="")
+        elif state == "broken":
+            row = result(
+                gen, "UNKNOWN",
+                "the alias block in %s is broken: a begin "
+                "marker with no end marker after it — the "
+                "installer's own error state, which "
+                "cli-install leaves untouched rather than "
+                "guessing" % rc, remedy="")
         else:
-            out.append(result(
+            row = result(
                 gen, "MISSING",
-                "the fleet alias block is not in %s" % rc))
+                "the fleet alias block is not in %s" % rc)
+        row["state"] = state
+        out.append(row)
     if not found_rc:
         return [result(item, "UNKNOWN",
                        "no .bashrc or .zshrc exists under this "
@@ -1482,43 +1743,50 @@ def probe_cli_binaries(item, ctx):
     cli_dir = os.path.join(plugins_dir(), "somacomarchy.cli")
     installed_bin = os.path.join(bindir, "somacomarchy")
     tree_bin = os.path.join(cli_dir, "bin", "somacomarchy")
+
+    def stamped(row, state):
+        row["state"] = state
+        return [row]
+
     if not os.path.isdir(cli_dir):
         if os.path.isfile(installed_bin):
             ver = _version_answer(installed_bin)
-            return [result(
+            return stamped(result(
                 item, "PASS",
                 "somacomarchy %s is placed at %s; no CLI "
                 "plugin tree is installed to compare against"
                 % (ver or "(version unanswered)", installed_bin),
-                remedy="")]
-        return [result(
+                remedy=""), "placed-no-tree")
+        return stamped(result(
             item, "OPTIONAL",
             "the CLI plugin is not installed on this box, "
-            "so there is no command to grade", remedy="")]
+            "so there is no command to grade", remedy=""),
+            "cli-absent")
     if not os.path.isfile(installed_bin):
-        return [result(
+        return stamped(result(
             item, "MISSING",
             "the CLI plugin is installed but %s is not "
             "placed; the panel's Install / Repair has not "
-            "run on this box" % installed_bin)]
+            "run on this box" % installed_bin), "not-placed")
     if not os.path.isfile(tree_bin):
-        return [result(
+        return stamped(result(
             item, "UNKNOWN",
             "the installed CLI tree at %s carries no "
             "bin/somacomarchy to compare the placed command "
-            "against" % cli_dir, remedy="")]
+            "against" % cli_dir, remedy=""), "tree-broken")
     got = _version_answer(installed_bin)
     want = _version_answer(tree_bin)
     if got is None or want is None:
-        return [result(
+        return stamped(result(
             item, "UNKNOWN",
             "a --version answer could not be parsed "
             "(installed answered %r, tree answered %r), so "
-            "currency is not graded" % (got, want), remedy="")]
+            "currency is not graded" % (got, want), remedy=""),
+            "version-unanswered")
     tree_tui = os.path.join(cli_dir, "bin", "somacomarchy-tui")
     inst_tui = os.path.join(bindir, "somacomarchy-tui")
     if got != want:
-        return [result(
+        return stamped(result(
             item, "PASS",
             "installed %s, tree %s — version drift: the "
             "placed command is behind the tree it was "
@@ -1526,23 +1794,24 @@ def probe_cli_binaries(item, ctx):
             remedy="Run the CLI panel's Install / Repair "
                    "(or bin/cli-install in the CLI's tree), "
                    "or: somacomarchy update --self once the "
-                   "placed copy carries it.")]
+                   "placed copy carries it."), "placed-stale")
     if os.path.isfile(tree_tui) and not os.path.isfile(inst_tui):
-        return [result(
+        return stamped(result(
             item, "PASS",
             "somacomarchy %s is current, but the tree's "
             "somacomarchy-tui is not placed beside it at %s "
             "— version drift in the TUI half" % (got, inst_tui),
             remedy="Run the CLI panel's Install / Repair "
                    "(or bin/cli-install in the CLI's tree) "
-                   "to place the TUI beside the command.")]
-    return [result(
+                   "to place the TUI beside the command."),
+            "tui-unplaced")
+    return stamped(result(
         item, "PASS",
         "somacomarchy %s placed at %s and current with the "
         "tree%s" % (got, installed_bin,
                     "; somacomarchy-tui placed beside it"
                     if os.path.isfile(inst_tui) else ""),
-        remedy="")]
+        remedy=""), "current")
 
 
 def probe_cli_invocations(item, ctx):
@@ -1700,16 +1969,12 @@ def run_checks(selected_ids=None):
             if not res.get("gradeClass"):
                 res["gradeClass"] = item.get("gradeClass", "")
             results.append(res)
+    attach_heal_offers(results)
     counts = {}
     for res in results:
         counts[res["grade"]] = counts.get(res["grade"], 0) + 1
     missing = counts.get("MISSING", 0)
-    if missing:
-        verdict = "NOT READY — %d required item(s) MISSING, " \
-                  "each with its remedy in the results." % missing
-    else:
-        verdict = "READY on every required item this run could " \
-                  "grade. MANUAL items are listed, not graded."
+    verdict = verdict_for(counts)
     run = {
         "tool": "omarchy-preflight",
         "plugin": PLUGIN_ID,
@@ -1903,6 +2168,355 @@ def persist_remedy(record):
         pass
 
 
+# ---------------------------------------------------------------- healing
+#
+# v0.4.0 (founder order 2026-12-03 ~00:06 PT: "it should just
+# heal this stuff — when its our platform"). A heal is the
+# platform half of the remedy idea, with a hard boundary:
+# it exists only for rows the fleet platform owns — the
+# fleet index's entries (install / enable / update), their
+# derived registration and update-state rows, the CLI
+# aliases block, and the CLI command placement. System and
+# toolchain items (cargo/rustup, the pinned Chrome, git,
+# anything sudo or third-party) NEVER gain a healAction:
+# the classification below matches only platform row ids
+# and platform states, so a system row cannot acquire one
+# by construction, and those rows keep their tap-to-run
+# remedyActions exactly as before.
+#
+# Offers are computed from the row's stamped `state` (the
+# probes stamp the machine-readable state they graded
+# from), never parsed out of detail text, and an offer
+# exists only when its act's argv can actually run on this
+# box (argv[0] resolves). A conflicted enablement reading
+# stamps state "conflicted", which no line of the table
+# below matches: a heal never acts on a conflicted grade.
+# Offers are computed, never declared — no manifest field
+# can inject one, so an operator override cannot widen the
+# boundary.
+
+def _argv_ready(argv):
+    """True when the act can run: an argv[0] carrying a
+    slash must be an executable file; a bare name must
+    resolve on PATH."""
+    if not argv:
+        return False
+    head = argv[0]
+    if "/" in head:
+        return os.path.isfile(head) and os.access(head,
+                                                  os.X_OK)
+    return shutil.which(head) is not None
+
+
+def _update_act(pid):
+    """The fleet's update route for one plugin, in the
+    fleet's own preference order: the plugin's own
+    *-update verb in its installed tree (the SOM-DOC-11016
+    apply verb — container-update, tessera-update, ...),
+    then the CLI's update verb, then the manager's generic
+    apply. Returns (argv, note) or None."""
+    bindir = os.path.join(plugins_dir(), pid, "bin")
+    try:
+        names = sorted(os.listdir(bindir))
+    except OSError:
+        names = []
+    for name in names:
+        path = os.path.join(bindir, name)
+        if name.endswith("-update") and os.path.isfile(path):
+            return [path], "the plugin's own update verb " \
+                           "(bin/%s)" % name
+    if shutil.which("somacomarchy"):
+        return ["somacomarchy", "update", pid], \
+            "the CLI's update verb (somacomarchy update)"
+    mgr = os.path.join(plugins_dir(), "somacomarchy.manager",
+                       "bin", "manager-install")
+    if os.path.isfile(mgr):
+        return [mgr, pid], "the manager's generic apply " \
+                           "(manager-install)"
+    return None
+
+
+def _cli_install_offer(label):
+    argv = [os.path.join(plugins_dir(), "somacomarchy.cli",
+                         "bin", "cli-install")]
+    if not _argv_ready(argv):
+        return None
+    return {"verb": argv, "label": label, "risk": "sensitive",
+            "note": "the CLI plugin's own installer "
+                    "(bin/cli-install in its installed tree): "
+                    "it places the command + TUI in "
+                    "~/.local/bin and writes the marker-"
+                    "delimited aliases block, backing up "
+                    "every file it replaces"}
+
+
+def heal_plan(row):
+    """The heal offer for one graded row, or None. The
+    whole platform boundary lives in this one function:
+    it matches platform row shapes and platform states
+    only. States are stamped by the probes; a state the
+    table does not name heals nothing."""
+    rid = row.get("id", "")
+    state = row.get("state")
+    pid = row.get("pid")
+
+    def offer(argv, label, risk, note):
+        if not argv or not _argv_ready(argv):
+            return None
+        return {"verb": argv, "label": label, "risk": risk,
+                "note": note}
+
+    def update_offer(verb_label):
+        act = _update_act(pid)
+        if act is None:
+            return None
+        argv, note = act
+        return offer(argv, verb_label, "sensitive",
+                     note + " — the fleet's apply route "
+                            "(SOM-DOC-11016): it snapshots "
+                            "the installed tree, replaces it "
+                            "with the published build, and "
+                            "rescans + enables as part of "
+                            "applying")
+
+    if pid and rid == "fleet-plugins:%s" % pid:
+        if state == "not-installed":
+            if shutil.which("somacomarchy"):
+                return offer(
+                    ["somacomarchy", "install", pid],
+                    "Install %s" % pid, "sensitive",
+                    "the CLI's install verb: clones the "
+                    "fleet repo into the shell's plugins dir "
+                    "and enables the plugin")
+            repo = row.get("repo")
+            if repo:
+                return offer(
+                    ["omarchy", "plugin", "add", repo,
+                     "--enable"],
+                    "Install %s" % pid, "sensitive",
+                    "the index install route from fleet.json "
+                    "(omarchy plugin add --enable)")
+            return None
+        if state == "not-enabled":
+            installed = row.get("installedVersion")
+            wanted = row.get("indexVersion")
+            if installed and wanted \
+                    and str(installed) != str(wanted):
+                # Stale AND not enabled: the update act is
+                # the one act that closes both (the apply
+                # route rescans + enables).
+                return update_offer("Update %s (also "
+                                    "enables it)" % pid)
+            return offer(
+                ["omarchy", "plugin", "enable", pid],
+                "Enable %s" % pid, "act",
+                "the shell's own enable route: omarchy "
+                "plugin enable asks the running shell to "
+                "setEnabled, which records the plugin in "
+                "plugins[] or bar.layout and persists "
+                "shell.json")
+        if state == "enabled-drift":
+            return update_offer("Update %s" % pid)
+        return None
+    if pid and rid == "fleet-plugins:%s:registration" % pid:
+        if state == "stale-copy":
+            return update_offer(
+                "Update %s (registration is a stale copy)"
+                % pid)
+        return None
+    if pid and rid == "fleet-plugins:%s:update" % pid:
+        if state == "available":
+            return update_offer("Update %s" % pid)
+        return None
+    if rid.startswith("aliases-block:"):
+        if state == "absent":
+            return _cli_install_offer(
+                "Install the CLI aliases block (cli-install)")
+        return None
+    if rid == "cli-binaries":
+        if state in ("not-placed", "placed-stale",
+                     "tui-unplaced"):
+            return _cli_install_offer(
+                "Install / repair the CLI command")
+        return None
+    return None
+
+
+def attach_heal_offers(rows):
+    """Stamp each row's computed heal offer, in place.
+    Called by the run engine on fresh rows and by the heal
+    verb on re-probed rows, so a saved run's offers always
+    reflect the box as last graded."""
+    for row in rows:
+        plan = heal_plan(row)
+        if plan:
+            row["healAction"] = plan
+        else:
+            row.pop("healAction", None)
+    return rows
+
+
+def write_heal_receipt(record):
+    """One imbuuid-mem record per heal execution (kind
+    panel, surface preflight, body.heal carrying the act),
+    through the mem plugin's own writer — the same
+    discovery and absence discipline as remedy receipts."""
+    path = mem_add_path()
+    if not path:
+        return "absent — imbuuid-mem is not installed on " \
+               "this box, so the heal left no memory record"
+    heal = record["heal"]
+    summary = "preflight heal %s (%s): %s -> %s" % (
+        record["id"], heal["risk"], record["before"],
+        record["after"])
+    body = json.dumps({
+        "surface": SURFACE,
+        "heal": {
+            "id": record["id"],
+            "label": heal["label"],
+            "risk": heal["risk"],
+            "verb": heal["verb"],
+            "before": record["before"],
+            "actionExit": record["actionExit"],
+            "after": record["after"],
+            "ts": record["ts"],
+        },
+    })
+    r = run_cmd([path, "--kind", "panel", "--source",
+                 PLUGIN_ID, "--summary", summary,
+                 "--body", body], timeout=15)
+    if r is not None and r[0] == 0:
+        return "written — one kind panel record in imbuuid-mem"
+    return "failed — mem-add answered %s; the heal itself " \
+           "stands" % (r[1][:120] if r else "nothing")
+
+
+def persist_heal(record):
+    """The panel's own state log for heals: one line in
+    remedies.jsonl (the State tab's execution log — a heal
+    is a remedy-class execution, and its record carries
+    the heal body that says so) plus a verdict line.
+    Best-effort, like run persistence."""
+    try:
+        os.makedirs(state_dir(), exist_ok=True)
+        with open(os.path.join(state_dir(), "remedies.jsonl"),
+                  "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record) + "\n")
+        append_verdict(
+            "verdict: preflight heal %s — %s -> %s "
+            "(action exit %s)"
+            % (record["id"], record["before"],
+               record["after"], record["actionExit"]))
+    except Exception:
+        pass
+
+
+def load_last_run():
+    run = read_json_file(os.path.join(state_dir(),
+                                      "last-run.json"))
+    return run if isinstance(run, dict) else None
+
+
+def patch_last_run(fresh_rows, record=None):
+    """After a heal: replace the rows the heal's re-probe
+    produced (matched by id — a generator item re-grades
+    all its rows, so a fleet heal refreshes its sibling
+    rows from the same authoritative pass), mark the
+    healed row with its heal note, append the heal to the
+    run's heals list, and recompute counts + verdict.
+    With record=None no act ran (an already-satisfied
+    refusal): the fresh rows still replace the saved ones
+    — a row the heal verb just re-graded from the
+    authoritative source must not keep a staler grade in
+    the saved run (the heal-all side-effect case: one
+    installer serves two rows, and the second row's
+    attempt meets the first heal's work) — but nothing is
+    marked healed and no heals entry is appended.
+    Returns the patched run, or None when no readable
+    last run exists (the heal still stands; its own
+    receipt is the record)."""
+    run = load_last_run()
+    if run is None or not isinstance(run.get("items"), list):
+        return None
+    fresh_rows = attach_heal_offers([dict(r)
+                                     for r in fresh_rows])
+    by_id = {r.get("id"): r for r in fresh_rows}
+    healed_id = record["id"] if record else None
+    items = []
+    for row in run["items"]:
+        fresh = by_id.get(row.get("id"))
+        if fresh is None:
+            items.append(row)
+            continue
+        if healed_id is not None and fresh.get("id") == healed_id:
+            failed = record["actionExit"] != 0
+            fresh["healed"] = {
+                "at": record["ts"],
+                "label": record["heal"]["label"],
+                "before": record["before"],
+                "after": record["after"],
+                "actionExit": record["actionExit"],
+                "failed": failed,
+            }
+            if failed:
+                note = " · heal FAILED %s: %s exited %s — " \
+                       "the row stands as re-graded" % (
+                           record["ts"],
+                           record["heal"]["label"],
+                           record["actionExit"])
+            else:
+                note = " · healed %s: %s ran (exit 0), " \
+                       "%s → %s" % (
+                           record["ts"],
+                           record["heal"]["label"],
+                           record["before"], record["after"])
+            fresh["detail"] = (fresh.get("detail") or "") \
+                + note
+        items.append(fresh)
+    run["items"] = items
+    counts = {}
+    for r in items:
+        counts[r["grade"]] = counts.get(r["grade"], 0) + 1
+    run["counts"] = counts
+    run["verdict"] = verdict_for(counts)
+    if record is not None:
+        heals = run.get("heals")
+        if not isinstance(heals, list):
+            heals = []
+        heals.append({
+            "ts": record["ts"], "id": record["id"],
+            "label": record["heal"]["label"],
+            "risk": record["heal"]["risk"],
+            "before": record["before"],
+            "after": record["after"],
+            "actionExit": record["actionExit"],
+            "memReceipt": record.get("memReceipt", ""),
+        })
+        run["heals"] = heals
+    try:
+        os.makedirs(state_dir(), exist_ok=True)
+        with open(os.path.join(state_dir(), "last-run.json"),
+                  "w", encoding="utf-8") as fh:
+            json.dump(run, fh, indent=1)
+            fh.write("\n")
+    except Exception:
+        pass
+    return run
+
+
+def verdict_for(counts):
+    """The run verdict line for a set of grade counts —
+    one formula, used by the run engine and by the heal
+    patcher, so a healed run's verdict is the verdict a
+    fresh run would print."""
+    missing = counts.get("MISSING", 0)
+    if missing:
+        return "NOT READY — %d required item(s) MISSING, " \
+               "each with its remedy in the results." % missing
+    return "READY on every required item this run could " \
+           "grade. MANUAL items are listed, not graded."
+
+
 def persist_run(run):
     try:
         os.makedirs(state_dir(), exist_ok=True)
@@ -2050,6 +2664,8 @@ def build_status():
         last_run = dict(last_run)
         last_run["items"] = floated_items
         last_run["remedyFloat"] = floated_n
+        last_run["healFloat"] = sum(
+            1 for it in floated_items if it.get("healAction"))
     update = read_json_file(os.path.join(state_dir(),
                                          "update-check.json"))
     runs = read_jsonl_tail(os.path.join(state_dir(), "runs.jsonl"),

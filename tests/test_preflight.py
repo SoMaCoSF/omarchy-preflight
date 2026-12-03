@@ -48,15 +48,48 @@ Coverage:
     then manifest order) and carries the floated count;
     the saved run keeps manifest order; at zero floated
     rows the order is untouched and the count is 0.
-  - fleet enablement rule (v0.2.5): the fleet rows grade
-    enablement by the shell's own record (shell.json
-    plugins[] minus disabledPlugins[], the rule recorded
-    in the tessera probe), the installed version from the
-    plugin dir's manifest only (a stale version stamped
-    in a shell.json entry never surfaces), and a shell.json
-    that cannot answer grades UNKNOWN with the reason,
-    never MISSING. The fake-box fixture's shell.json is
-    written in the shell's real shape.
+  - fleet enablement rule (v0.2.5, superseded in v0.4.0):
+    the fleet rows grade enablement by the shell's own
+    record, the installed version from the plugin dir's
+    manifest only (a stale version stamped in a shell.json
+    entry never surfaces), and a shell.json that cannot
+    answer grades UNKNOWN with the reason, never MISSING.
+  - enablement truth (v0.4.0): the rule is now the one
+    read in the shell's own source (PluginRegistry
+    isEnabled/findEntryLocation + shell.qml's version:1
+    gate), taken as a dual reading — the running shell's
+    effective config over listShellConfig cross-checked
+    against the gated user file. bar.layout entries grade
+    (the 0.3.0 device mechanism: bar-widget plugins are
+    enabled there, never in plugins[]); string entries in
+    plugins[] are invisible to the shell and grade not
+    enabled; a file failing the version gate abstains; a
+    conflict between the readings grades UNKNOWN and
+    carries no heal offer. The fake-box fixture's
+    shell.json is written in the shell's real shape and
+    its omarchy-shell stub serves it as the effective
+    config.
+  - aliases block (v0.4.0): the block is graded by the
+    installer's own prefix rule (cli-install's begin/end
+    markers), not by a stamp substring: the regression
+    runs the REAL cli-install into a fake HOME twice (the
+    second run prints "unchanged ~/.bashrc", the founder's
+    device observation) and the block it wrote grades
+    PASS; both stamp generations read as the same block;
+    a begin marker without an end marker is the
+    installer's error state (UNKNOWN).
+  - healing (v0.4.0): a stale container (enabled via
+    bar.layout, behind the index) carries a heal offer
+    naming its own container-update verb, heals to
+    current, and re-grades in the saved run with the heal
+    receipted (heals list + remedies.jsonl); a verified
+    not-enabled plugin enables through omarchy plugin
+    enable and flips; a conflicted enablement grade
+    produces NO heal offer and the heal verb refuses by
+    name; heal-all touches platform rows only, one attempt
+    each, and a system row (rust-toolchain, the pinned
+    Chrome) never gains a healAction — heal_plan returns
+    None for every non-platform row shape by construction.
   - fleet-derived coverage (v0.3.0): the fleet rows are
     GENERATED from the index on the box — per installed
     plugin, aspect rows for registration (installed vs
@@ -223,7 +256,9 @@ def build_fixture(root):
 
     stub("omarchy", "exit 0")
     stub("omarchy-shell",
-         'if [ "$1 $2" = "shell ping" ]; then echo pong; fi; exit 0')
+         'if [ "$1 $2" = "shell ping" ]; then echo pong; fi\n'
+         'if [ "$1 $2" = "shell listShellConfig" ]; then '
+         'cat "$HOME/.config/omarchy/shell.json"; fi\nexit 0')
     stub("hyprctl", 'echo "hyprctl v0.45.0 (fixture)"; exit 0')
     stub("cargo", "exit 0")
     stub("rustc", 'echo "rustc 1.88.0 (fixture)"; exit 0')
@@ -255,12 +290,14 @@ def build_fixture(root):
         home, ".local/state/omarchy/somacomarchy-manager/repo/"
         "fleet.json"))
 
-    def mkplugin(pid, version, bins=(), registration=None):
+    def mkplugin(pid, version, bins=(), registration=None,
+                 kinds=("service", "panel")):
         d = os.path.join(home, ".config/omarchy/plugins", pid)
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "manifest.json"), "w") as fh:
             fh.write('{"id": "%s", "version": "%s", "kinds": '
-                     '["service", "panel"]}\n' % (pid, version))
+                     '[%s]}\n' % (pid, version, ", ".join(
+                         '"%s"' % k for k in kinds)))
         for name in bins:
             bdir = os.path.join(d, "bin")
             os.makedirs(bdir, exist_ok=True)
@@ -284,15 +321,18 @@ def build_fixture(root):
     # case — its published clone below carries one).
     mkplugin("somacomarchy.tessera", "0.11.0",
              bins=("tessera-update-check",),
+             kinds=("service", "bar-widget", "panel"),
              registration='{"surface": "tessera", '
                           '"displayName": "Tessera", '
                           '"container": {"content": '
                           '"Content.qml", "capabilities": '
                           '["detach"]}}')
     mkplugin("somacomarchy.removeyourdata", "0.5.0",
-             bins=("ryd-update-check",))
+             bins=("ryd-update-check",),
+             kinds=("service", "bar-widget", "panel"))
     mkplugin("somacomarchy.conversation", "0.1.0",
-             bins=("conversation-update-check",))
+             bins=("conversation-update-check",),
+             kinds=("service", "bar-widget", "panel"))
     mkplugin("somacomarchy.imbuuid-mem", "0.1.0",
              bins=("mem-update-check",))
     mkplugin("somacomarchy.forma", "0.2.0",
@@ -327,27 +367,40 @@ def build_fixture(root):
                  '"displayName": "Conversation", '
                  '"container": {"content": "Content.qml", '
                  '"capabilities": ["detach", "duplicate"]}}')
-    # shell.json in the shell's real shape (the tessera probe's
-    # rule, INFOMARCHY-HOOKS §4.2): enablement is membership in
-    # plugins[] minus disabledPlugins[]; entries are id strings
-    # or objects carrying an id. The pre-v0.2.5 fixture wrote
-    # the ids as dict keys under shell.panels — a shape the
-    # shell never writes, which is why the suite stayed green
-    # while the box graded every enabled plugin MISSING. The
-    # conversation entry object carries a stale add-time
-    # version on purpose: entry metadata is never the version
-    # authority, the plugin dir's manifest is.
+    # shell.json in the shell's real shape (v0.4.0, read in
+    # the shell's own source — PluginRegistry.qml +
+    # shell.qml): the file carries "version": 1 (the gate
+    # applyShellConfig applies before the file counts at
+    # all); setEnabled records a bar-widget plugin in
+    # bar.layout (tessera, removeyourdata, conversation —
+    # the object AND the string entry forms barEntryId
+    # accepts) and a plain panel/service plugin as an
+    # OBJECT in plugins[]; string entries in plugins[] are
+    # a shape the shell never writes and cannot see. The
+    # pre-v0.2.5 fixture wrote ids as dict keys under
+    # shell.panels and the v0.2.5–v0.3.0 fixture wrote
+    # plugins[] strings — both fictions the suite proved
+    # while the box graded running plugins MISSING. The
+    # conversation bar entry carries a stale add-time
+    # version on purpose: entry metadata is never the
+    # version authority, the plugin dir's manifest is.
+    # The omarchy-shell stub answers listShellConfig by
+    # catting this file: the fixture's effective config IS
+    # the file, so the dual reading agrees.
     with open(os.path.join(home, ".config/omarchy/shell.json"),
               "w") as fh:
-        fh.write('{"plugins": ['
-                 '"somacomarchy.tessera", '
-                 '{"id": "somacomarchy.removeyourdata"}, '
+        fh.write('{"version": 1, '
+                 '"bar": {"id": "omarchy.bar", "layout": '
+                 '{"right": ['
+                 '{"id": "somacomarchy.tessera"}, '
+                 '"somacomarchy.removeyourdata", '
                  '{"id": "somacomarchy.conversation", '
-                 '"version": "0.0.9"}, '
-                 '"somacomarchy.imbuuid-mem", '
+                 '"version": "0.0.9"}]}}, '
+                 '"plugins": ['
+                 '{"id": "somacomarchy.imbuuid-mem"}, '
                  '{"id": "somacomarchy.forma"}, '
-                 '"somacomarchy.manager", '
-                 '"somacomarchy.anime", '
+                 '{"id": "somacomarchy.manager"}, '
+                 '{"id": "somacomarchy.anime"}, '
                  '{"id": "nixfred.infomarchy"}], '
                  '"disabledPlugins": []}')
 
@@ -455,10 +508,16 @@ def build_fixture(root):
           '{"seq": 1, "act": "admit"}\n{"seq": 2, "act": '
           '"ask"}\n{"seq": 3, "act": "close"}\n')
     with open(os.path.join(home, ".bashrc"), "w") as fh:
+        # The block in the CURRENT installer's generation
+        # (cli-install / aliases.sh, SOM-DOC-11051) — the
+        # v0.3.0 fixture wrote the retired 11035 generation,
+        # whose stamp the old checker hard-coded, so the
+        # fixture proved the checker's fiction while the
+        # box's current block graded MISSING.
         fh.write("# fixture rc\nexport EDITOR=vim\n"
-                 "# >>> somacomarchy aliases (SOM-DOC-11035) >>>\n"
+                 "# >>> somacomarchy aliases (SOM-DOC-11051) >>>\n"
                  "alias panel-chat='x'\n"
-                 "# <<< somacomarchy aliases (SOM-DOC-11035) <<<\n")
+                 "# <<< somacomarchy aliases (SOM-DOC-11051) <<<\n")
     return home, bindir
 
 
@@ -543,8 +602,14 @@ REMEDY_IDS = {
 # five tree items and extends the manifest note's probe
 # vocabulary, so the baseline is re-pinned here at the
 # v0.3.0 bytes and the additive claim runs from them.
-SEED_V011_DIGEST = "52768c81c8afc0be7a3f7a248b5b2c9e3f31e58" \
-                   "d0abf91758abee346a6fa90ce"
+# v0.4.0 changes three items' text only (shell-json and
+# fleet-plugins source lines state the dual-reading
+# enablement model; the aliases-block remedy/source name
+# cli-install and its prefix rule) — no item added, no
+# remedyAction touched — and the baseline is re-pinned
+# here at the v0.4.0 bytes.
+SEED_V011_DIGEST = "819ba1488cedfbcdfbc08aed86999cc4a67b7042" \
+                   "f5450734042931885047c211"
 
 
 class TestRemedyShape(unittest.TestCase):
@@ -699,19 +764,34 @@ class TestFixtureRun(FixtureCase):
 
 
 class TestFleetEnablementRule(unittest.TestCase):
-    """v0.2.5 regression (device run 2026-12-02 23:39 PT): the
-    fleet rows grade enablement by the shell's own rule —
-    shell.json plugins[] minus disabledPlugins[] — the
-    installed version from the plugin dir's manifest only,
-    and a shell.json that cannot answer grades UNKNOWN, never
-    MISSING. The pre-fix key-walk graded ten running plugins
-    MISSING, this panel among them, because the id never
-    appears as a dict key in the shell's real shape."""
+    """v0.4.0 — enablement graded the way the shell itself
+    decides it (PluginRegistry.isEnabled/findEntryLocation
+    and shell.qml's applyShellConfig, read in the shell's
+    own source), from a dual reading: the running shell's
+    effective config over listShellConfig, cross-checked
+    against the user shell.json under its version:1 gate.
+
+    The regressions this class pins, in order:
+    - v0.2.5 (device run 2026-12-02 23:39 PT): the pre-fix
+      key-walk graded ten running plugins MISSING because
+      the id never appears as a dict key in shell.json.
+    - v0.4.0 (device run 2026-12-03 00:05 PT): the v0.2.5
+      rule (plugins[] membership, string entries counted)
+      graded tessera / removeyourdata / container MISSING
+      while their panels ran — setEnabled records a
+      bar-widget plugin's enablement in bar.layout, never
+      in plugins[], and a string entry in plugins[] is
+      invisible to the shell. The CLI, enabled the same
+      evening through the same route but carrying no
+      bar-widget kind, landed in plugins[] as an object
+      and graded correctly — the datum that separates the
+      two mechanisms."""
 
     PID = "somacomarchy.conversation"
+    KINDS = ("service", "bar-widget", "panel")
 
-    def box(self, shell_json_text, manifest_version="0.4.3",
-            index_version="0.4.3"):
+    def box(self, shell_json_text, ipc_json_text=None,
+            manifest_version="0.4.3", index_version="0.4.3"):
         root = tempfile.mkdtemp(prefix="preflight-fleet-")
         self.addCleanup(shutil.rmtree, root, True)
         home = os.path.join(root, "home")
@@ -721,7 +801,8 @@ class TestFleetEnablementRule(unittest.TestCase):
         with open(os.path.join(pdir, "manifest.json"),
                   "w") as fh:
             json.dump({"id": self.PID,
-                       "version": manifest_version}, fh)
+                       "version": manifest_version,
+                       "kinds": list(self.KINDS)}, fh)
         if shell_json_text is not None:
             with open(os.path.join(home, ".config", "omarchy",
                                    "shell.json"), "w") as fh:
@@ -733,11 +814,26 @@ class TestFleetEnablementRule(unittest.TestCase):
             json.dump([{"id": self.PID, "name": "Conversation",
                         "version": index_version,
                         "repo": "https://example.invalid/x"}], fh)
-        return {"HOME": home,
-                "XDG_CONFIG_HOME": os.path.join(home, ".config"),
-                "XDG_STATE_HOME": os.path.join(home, ".local",
-                                               "state"),
-                "MANAGER_STATE_DIR": mgr}
+        env = {"HOME": home,
+               "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+               "XDG_STATE_HOME": os.path.join(home, ".local",
+                                              "state"),
+               "MANAGER_STATE_DIR": mgr}
+        if ipc_json_text is not None:
+            bindir = os.path.join(root, "bin")
+            os.makedirs(bindir)
+            ipc_path = os.path.join(root, "ipc.json")
+            with open(ipc_path, "w") as fh:
+                fh.write(ipc_json_text)
+            stub = os.path.join(bindir, "omarchy-shell")
+            with open(stub, "w") as fh:
+                fh.write('#!/bin/sh\nif [ "$1 $2" = "shell '
+                         'listShellConfig" ]; then cat "%s"; '
+                         'exit 0; fi\nexit 1\n' % ipc_path)
+            os.chmod(stub, 0o755)
+            env["PATH"] = bindir + ":" + os.environ.get(
+                "PATH", "/usr/bin:/bin")
+        return env
 
     def grade(self, env):
         old = dict(os.environ)
@@ -753,49 +849,134 @@ class TestFleetEnablementRule(unittest.TestCase):
         self.assertEqual(len(mine), 1)
         return mine[0]
 
-    def test_enabled_in_fact_object_entry(self):
-        # The device case: enabled in fact (in plugins[]),
+    def test_enabled_object_entry_in_plugins(self):
+        # Enabled in fact (an object entry in plugins[]),
         # absent as a dict key anywhere in shell.json. The
         # entry object also carries a stale add-time version:
         # it must not surface as the installed version.
         row = self.grade(self.box(
-            '{"plugins": [{"id": "%s", "version": "0.0.9"}], '
-            '"disabledPlugins": []}' % self.PID))
+            '{"version": 1, "plugins": [{"id": "%s", '
+            '"version": "0.0.9"}], "disabledPlugins": []}'
+            % self.PID))
         self.assertEqual(row["grade"], "PASS")
         self.assertIn("installed 0.4.3, enabled", row["detail"])
         self.assertNotIn("0.0.9", row["detail"])
+        self.assertEqual(row["state"], "enabled-current")
 
-    def test_enabled_string_entry(self):
+    def test_enabled_in_bar_layout_object_entry(self):
+        # THE 0.3.0 device mechanism: conversation carries
+        # the bar-widget kind, so setEnabled recorded its
+        # enablement in bar.layout and plugins[] is empty.
+        # The panel runs; the row must grade PASS.
         row = self.grade(self.box(
-            '{"plugins": ["%s"]}' % self.PID))
+            '{"version": 1, "bar": {"layout": {"right": '
+            '[{"id": "%s"}]}}, "plugins": [], '
+            '"disabledPlugins": []}' % self.PID))
         self.assertEqual(row["grade"], "PASS")
+        self.assertIn("enabled", row["detail"])
+
+    def test_enabled_in_bar_layout_string_entry(self):
+        # barEntryId accepts a bare string entry in
+        # bar.layout (it falls back to the entry itself) —
+        # the one place a string entry counts.
+        row = self.grade(self.box(
+            '{"version": 1, "bar": {"layout": {"right": '
+            '["%s"]}}, "plugins": [], "disabledPlugins": []}'
+            % self.PID))
+        self.assertEqual(row["grade"], "PASS")
+
+    def test_string_entry_in_plugins_is_invisible(self):
+        # The correction at equal prominence: the v0.2.5
+        # suite asserted this shape PASS ("test_enabled_
+        # string_entry"). The shell cannot see a string
+        # entry in plugins[] — findEntryLocation reads
+        # entry.id, which a string does not carry — so the
+        # honest grade is MISSING (not enabled), and the
+        # heal the row carries is the shell's enable route.
+        row = self.grade(self.box(
+            '{"version": 1, "plugins": ["%s"], '
+            '"disabledPlugins": []}' % self.PID))
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertIn("not enabled", row["detail"])
+        self.assertEqual(row["state"], "not-enabled")
+
+    def test_file_without_version_gate_abstains(self):
+        # A shell.json with no "version": 1 is a file the
+        # shell itself discards (applyShellConfig falls
+        # back to the bundled defaults): it cannot answer,
+        # however suggestive its plugins[] looks.
+        row = self.grade(self.box(
+            '{"plugins": [{"id": "%s"}], '
+            '"disabledPlugins": []}' % self.PID))
+        self.assertEqual(row["grade"], "UNKNOWN")
+        self.assertIn('"version": 1', row["detail"])
+        self.assertEqual(row["state"], "enablement-unknown")
+
+    def test_ipc_reading_grades_when_file_abstains(self):
+        row = self.grade(self.box(
+            '{"plugins": [{"id": "%s"}]}' % self.PID,
+            ipc_json_text='{"plugins": [{"id": "%s"}], '
+                          '"disabledPlugins": []}' % self.PID))
+        self.assertEqual(row["grade"], "PASS")
+        self.assertIn("listShellConfig", row["detail"])
+
+    def test_conflicting_readings_grade_unknown_no_heal(self):
+        # The file says not enabled; the running shell's
+        # effective config says enabled (bar.layout). The
+        # row grades UNKNOWN with both readings named, its
+        # state is "conflicted", and heal_plan offers
+        # nothing: a heal never acts on a conflicted grade.
+        row = self.grade(self.box(
+            '{"version": 1, "plugins": [], '
+            '"disabledPlugins": []}',
+            ipc_json_text='{"bar": {"layout": {"right": '
+                          '[{"id": "%s"}]}}, "plugins": [], '
+                          '"disabledPlugins": []}' % self.PID))
+        self.assertEqual(row["grade"], "UNKNOWN")
+        self.assertIn("conflict", row["detail"])
+        self.assertIn("the running shell", row["detail"])
+        self.assertEqual(row["state"], "conflicted")
+        self.assertIsNone(lib.heal_plan(row))
 
     def test_shell_json_absent_grades_unknown(self):
         row = self.grade(self.box(None))
         self.assertEqual(row["grade"], "UNKNOWN")
-        self.assertIn("absent or unreadable", row["detail"])
+        self.assertIn("neither source could answer",
+                      row["detail"])
 
     def test_shell_json_without_plugins_list_grades_unknown(self):
-        # The fictional shape the old fixture (and the old
-        # probe) trusted: ids as dict keys. It cannot answer
-        # under the shell's rule, so UNKNOWN with the reason —
-        # never MISSING on a guessed source.
+        # The fictional shape the pre-v0.2.5 fixture (and
+        # probe) trusted: ids as dict keys, under a valid
+        # version gate. It cannot answer under the shell's
+        # rule, so UNKNOWN with the reason — never MISSING
+        # on a guessed source.
         row = self.grade(self.box(
-            '{"shell": {"panels": {"%s": {}}}}' % self.PID))
+            '{"version": 1, "shell": {"panels": {"%s": {}}}}'
+            % self.PID))
         self.assertEqual(row["grade"], "UNKNOWN")
         self.assertIn("no plugins list", row["detail"])
 
     def test_genuinely_disabled_absent_from_plugins(self):
         row = self.grade(self.box(
-            '{"plugins": ["somacomarchy.tessera"], '
-            '"disabledPlugins": []}'))
+            '{"version": 1, "plugins": [{"id": '
+            '"somacomarchy.tessera"}], "disabledPlugins": []}'))
         self.assertEqual(row["grade"], "MISSING")
         self.assertIn("not enabled", row["detail"])
 
     def test_genuinely_disabled_in_disabled_plugins(self):
         row = self.grade(self.box(
-            '{"plugins": ["%s"], "disabledPlugins": ["%s"]}'
+            '{"version": 1, "plugins": [{"id": "%s"}], '
+            '"disabledPlugins": ["%s"]}'
             % (self.PID, self.PID)))
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertIn("not enabled", row["detail"])
+
+    def test_disabled_veto_from_ipc(self):
+        row = self.grade(self.box(
+            None,
+            ipc_json_text='{"plugins": [{"id": "%s"}], '
+                          '"disabledPlugins": ["%s"]}'
+                          % (self.PID, self.PID)))
         self.assertEqual(row["grade"], "MISSING")
         self.assertIn("not enabled", row["detail"])
 
@@ -805,13 +986,15 @@ class TestFleetEnablementRule(unittest.TestCase):
         # 0.4.2. The drift line must speak in manifest and
         # index versions only.
         row = self.grade(self.box(
-            '{"plugins": [{"id": "%s", "version": "0.1.0"}]}'
-            % self.PID, index_version="0.4.2"))
+            '{"version": 1, "plugins": [{"id": "%s", '
+            '"version": "0.1.0"}]}' % self.PID,
+            index_version="0.4.2"))
         self.assertEqual(row["grade"], "PASS")
         self.assertIn("installed 0.4.3", row["detail"])
         self.assertIn("index claims 0.4.2", row["detail"])
         self.assertNotIn("installed 0.1.0", row["detail"])
         self.assertIn("manager's fetched index", row["source"])
+        self.assertEqual(row["state"], "enabled-drift")
 
 
 class TestFleetGeneration(unittest.TestCase):
@@ -860,7 +1043,12 @@ class TestFleetGeneration(unittest.TestCase):
                     fh.write(text)
         with open(os.path.join(home, ".config", "omarchy",
                                "shell.json"), "w") as fh:
-            json.dump({"plugins": list(shell_ids),
+            # The shell's real shape (v0.4.0): the version
+            # gate plus OBJECT entries — a string entry in
+            # plugins[] is invisible to the shell.
+            json.dump({"version": 1,
+                       "plugins": [{"id": s}
+                                   for s in shell_ids],
                        "disabledPlugins": []}, fh)
         mgr = os.path.join(root, "manager")
         os.makedirs(os.path.join(mgr, "repo"))
@@ -1149,6 +1337,19 @@ class TestUpdateCheck(unittest.TestCase):
              "t@t"], base_env())
         run(["git", "-C", self.repo, "config", "user.name", "t"],
             base_env())
+        # The version fixtures are RELATIVE to the tree's
+        # installed version, read from its manifest: the
+        # v0.3.1 bump (2f1e427) broke the previously
+        # hardcoded 0.3.x expectations on HEAD bytes —
+        # repo "0.3.1" graded current, not available —
+        # because the literals assumed installed == 0.3.0.
+        # Relative fixtures cannot rot that way at the
+        # next bump.
+        self.installed = json.load(open(os.path.join(
+            TREE, "manifest.json")))["version"]
+        parts = self.installed.split(".")
+        self.newer = ".".join(
+            parts[:2] + [str(int(parts[2]) + 1)])
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -1177,9 +1378,9 @@ class TestUpdateCheck(unittest.TestCase):
         return json.loads(out)
 
     def test_available_current_ahead_unknown(self):
-        self.set_repo_version("0.3.1")
+        self.set_repo_version(self.newer)
         self.assertEqual(self.check()["state"], "available")
-        self.set_repo_version("0.3.0")
+        self.set_repo_version(self.installed)
         self.assertEqual(self.check()["state"], "current")
         self.set_repo_version("0.1.1")
         out = self.check()
@@ -1211,38 +1412,39 @@ class TestUpdateCheckAuthority(TestUpdateCheck):
     def test_stale_fetch_fresh_clone_grades_available(self):
         # The device case: the fetch lags behind (CDN cache),
         # the clone reads the new release.
-        self.set_repo_version("0.3.1")
-        out = self.check(raw=self.raw_file("0.2.1"))
+        self.set_repo_version(self.newer)
+        out = self.check(raw=self.raw_file(self.installed))
         self.assertEqual(out["state"], "available")
         self.assertTrue(out["plugin"]["updateAvailable"])
-        self.assertEqual(out["plugin"]["latest"], "0.3.1")
+        self.assertEqual(out["plugin"]["latest"], self.newer)
         self.assertEqual(
             out["components"][0]["upstream"]["source"], "clone")
         reason = out["plugin"]["reason"]
-        self.assertIn("0.2.1", reason)
-        self.assertIn("0.3.1", reason)
+        self.assertIn(self.installed, reason)
+        self.assertIn(self.newer, reason)
         self.assertIn("never a veto", reason)
 
     def test_inflated_fetch_cannot_outgrade_clone(self):
         # The fetch cannot inflate the grade either: it
-        # claims 9.9.9, the clone's 0.3.1 is what grades.
-        self.set_repo_version("0.3.1")
+        # claims 9.9.9, the clone's newer build is what
+        # grades.
+        self.set_repo_version(self.newer)
         out = self.check(raw=self.raw_file("9.9.9"))
         self.assertEqual(out["state"], "available")
-        self.assertEqual(out["plugin"]["latest"], "0.3.1")
+        self.assertEqual(out["plugin"]["latest"], self.newer)
         self.assertIn("9.9.9", out["plugin"]["reason"])
 
     def test_agreeing_fetch_leaves_reason_empty(self):
-        self.set_repo_version("0.3.1")
+        self.set_repo_version(self.newer)
         out = self.check()
         self.assertEqual(out["state"], "available")
         self.assertFalse(out["plugin"]["reason"])
 
     def test_clone_failure_grades_from_fetch_failure_stated(self):
         out = self.check(repo=os.path.join(self.tmp, "nope"),
-                         raw=self.raw_file("0.3.1"))
+                         raw=self.raw_file(self.newer))
         self.assertEqual(out["state"], "available")
-        self.assertEqual(out["plugin"]["latest"], "0.3.1")
+        self.assertEqual(out["plugin"]["latest"], self.newer)
         upstream = out["components"][0]["upstream"]
         self.assertEqual(upstream["source"], "manifest")
         self.assertEqual(upstream["graded"], "fallback")
@@ -1510,6 +1712,454 @@ class TestRemedyFloat(unittest.TestCase):
         qml = open(os.path.join(TREE, "Panel.qml")).read()
         self.assertIn("Needs a remedy", qml)
         self.assertIn("remedyFloat", qml)
+
+
+class TestHeal(unittest.TestCase):
+    """v0.4.0 — healing, against fake boxes whose stub verbs
+    change the box the way the real fleet verbs do (an
+    update verb rewrites the installed manifest; the enable
+    route records the plugin the way setEnabled does; the
+    install stub places the command and writes the block).
+    The heal is proven by the re-grade, not by the stub's
+    say-so: every case asserts the saved run's row, the
+    heals list, and the state log after the act."""
+
+    PID_C = "somacomarchy.container"
+    PID_F = "somacomarchy.forma"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="preflight-heal-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = os.path.join(self.tmp, "home")
+        self.bindir = os.path.join(self.tmp, "bin")
+        self.plugins = os.path.join(self.home, ".config",
+                                    "omarchy", "plugins")
+        self.state = os.path.join(self.tmp, "pfstate")
+        self.mgr = os.path.join(self.tmp, "manager")
+        for d in (self.bindir, self.plugins, self.state,
+                  os.path.join(self.mgr, "repo"),
+                  os.path.join(self.home, ".local", "bin"),
+                  os.path.join(self.home, ".local", "state",
+                               "omarchy")):
+            os.makedirs(d, exist_ok=True)
+        self.env = base_env({
+            "HOME": self.home,
+            "PATH": self.bindir + ":/usr/bin:/bin",
+            "PREFLIGHT_STATE_DIR": self.state,
+            "PREFLIGHT_PLUGINS_DIR": self.plugins,
+            "MANAGER_STATE_DIR": self.mgr,
+            "SOMACOMARCHY_BIN_DIR": os.path.join(
+                self.home, ".local", "bin"),
+        })
+        self.write_stub("omarchy-shell",
+                        'if [ "$1 $2" = "shell ping" ]; then '
+                        'echo pong; fi\n'
+                        'if [ "$1 $2" = "shell '
+                        'listShellConfig" ]; then cat '
+                        '"$HOME/.config/omarchy/shell.json"; '
+                        'fi\nexit 0')
+
+    def write_stub(self, name, body, bindir=None):
+        path = os.path.join(bindir or self.bindir, name)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n%s\n" % body)
+        os.chmod(path, 0o755)
+        return path
+
+    def write_py_stub(self, path, body):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write("#!/usr/bin/env python3\n%s\n" % body)
+        os.chmod(path, 0o755)
+        return path
+
+    def write_index(self, entries):
+        with open(os.path.join(self.mgr, "repo", "fleet.json"),
+                  "w") as fh:
+            json.dump(entries, fh)
+
+    def write_shell_json(self, data):
+        with open(os.path.join(self.home, ".config", "omarchy",
+                               "shell.json"), "w") as fh:
+            json.dump(data, fh)
+
+    def install_plugin(self, pid, version, kinds, bins=None):
+        d = os.path.join(self.plugins, pid)
+        os.makedirs(os.path.join(d, "bin"), exist_ok=True)
+        with open(os.path.join(d, "manifest.json"), "w") as fh:
+            json.dump({"id": pid, "version": version,
+                       "kinds": list(kinds)}, fh)
+        for name, body in (bins or {}).items():
+            self.write_py_stub(os.path.join(d, "bin", name),
+                               body)
+        return d
+
+    def run_preflight(self):
+        rc, out, _err = run(
+            [os.path.join(BIN, "preflight-run"), "--json",
+             "--all"], self.env)
+        return json.loads(out)
+
+    def heal(self, *args):
+        rc, out, _err = run(
+            [os.path.join(BIN, "preflight-heal"), *args],
+            self.env)
+        return rc, json.loads(out)
+
+    def last_run(self):
+        return json.load(open(os.path.join(
+            self.state, "last-run.json")))
+
+    def row(self, run, rid):
+        return next(r for r in run["items"] if r["id"] == rid)
+
+    def container_box(self):
+        """The founder's named case: the container installed
+        at 0.1.0, enabled through bar.layout (it carries the
+        bar-widget kind), the index at 0.2.0, and its own
+        container-update verb in its tree."""
+        self.write_index([
+            {"id": self.PID_C, "name": "Container",
+             "version": "0.2.0",
+             "repo": "https://example.invalid/container",
+             "install": "omarchy plugin add "
+                        "https://example.invalid/container "
+                        "--enable"},
+            {"id": self.PID_F, "name": "Forma",
+             "version": "0.3.0",
+             "repo": "https://example.invalid/forma",
+             "install": "omarchy plugin add "
+                        "https://example.invalid/forma "
+                        "--enable"}])
+        self.install_plugin(
+            self.PID_C, "0.1.0",
+            ("service", "bar-widget", "panel"),
+            bins={
+                "container-update":
+                    "import json, os\n"
+                    "p = os.path.join(os.path.dirname("
+                    "os.path.dirname(os.path.abspath("
+                    "__file__))), \"manifest.json\")\n"
+                    "m = json.load(open(p))\n"
+                    "m[\"version\"] = \"0.2.0\"\n"
+                    "json.dump(m, open(p, \"w\"))",
+                "container-update-check": "pass"})
+        self.install_plugin(self.PID_F, "0.3.0",
+                            ("service", "panel"))
+        self.write_shell_json({
+            "version": 1,
+            "bar": {"layout": {"right": [{"id": self.PID_C}]}},
+            "plugins": [{"id": self.PID_F}],
+            "disabledPlugins": []})
+
+    def test_stale_container_heals_to_current(self):
+        self.container_box()
+        data = self.run_preflight()
+        row = self.row(data, "fleet-plugins:%s" % self.PID_C)
+        # Enabled (bar.layout) but stale: PASS-with-drift,
+        # state enabled-drift, and the heal offer names the
+        # container's own update verb.
+        self.assertEqual(row["grade"], "PASS")
+        self.assertEqual(row["state"], "enabled-drift")
+        self.assertIn("0.1.0", row["detail"])
+        self.assertEqual(
+            row["healAction"]["verb"],
+            [os.path.join(self.plugins, self.PID_C, "bin",
+                          "container-update")])
+        rc, out = self.heal("fleet-plugins:%s" % self.PID_C)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["before"], "PASS")
+        self.assertEqual(out["after"], "PASS")
+        self.assertTrue(out["healed"])
+        self.assertTrue(out["runPatched"])
+        self.assertIn("absent", out["memReceipt"])
+        saved = self.last_run()
+        healed = self.row(saved, "fleet-plugins:%s"
+                          % self.PID_C)
+        self.assertEqual(healed["grade"], "PASS")
+        self.assertIn("0.2.0", healed["detail"])
+        self.assertIn("healed", healed)
+        self.assertFalse(healed["healed"]["failed"])
+        self.assertEqual(len(saved["heals"]), 1)
+        self.assertEqual(saved["heals"][0]["id"],
+                         "fleet-plugins:%s" % self.PID_C)
+        lines = open(os.path.join(
+            self.state, "remedies.jsonl")).read().strip() \
+            .splitlines()
+        records = [json.loads(l) for l in lines]
+        self.assertTrue(any("heal" in r for r in records))
+        # One attempt per row per run: a second heal of the
+        # now-current row refuses as already satisfied.
+        rc, out = self.heal("fleet-plugins:%s" % self.PID_C)
+        self.assertEqual(rc, 3)
+        self.assertEqual(out["refusal"], "already-satisfied")
+
+    def test_not_enabled_plugin_enables_and_flips(self):
+        self.write_index([
+            {"id": self.PID_F, "name": "Forma",
+             "version": "0.3.0",
+             "repo": "https://example.invalid/forma",
+             "install": "omarchy plugin add "
+                        "https://example.invalid/forma "
+                        "--enable"}])
+        self.install_plugin(self.PID_F, "0.3.0",
+                            ("service", "panel"))
+        self.write_shell_json({"version": 1, "plugins": [],
+                               "disabledPlugins": []})
+        # The shell's enable route, stubbed the way the real
+        # one behaves: the id lands in plugins[] as an object
+        # (forma carries no bar-widget kind).
+        self.write_py_stub(
+            os.path.join(self.bindir, "omarchy"),
+            "import json, os, sys\n"
+            "if sys.argv[1:3] == [\"plugin\", \"enable\"]:\n"
+            "    p = os.path.join(os.path.expanduser(\"~\"), "
+            "\".config\", \"omarchy\", \"shell.json\")\n"
+            "    data = json.load(open(p))\n"
+            "    data.setdefault(\"plugins\", []).append("
+            "{\"id\": sys.argv[3]})\n"
+            "    json.dump(data, open(p, \"w\"))")
+        data = self.run_preflight()
+        row = self.row(data, "fleet-plugins:%s" % self.PID_F)
+        self.assertEqual(row["grade"], "MISSING")
+        self.assertEqual(row["state"], "not-enabled")
+        self.assertEqual(row["healAction"]["verb"],
+                         ["omarchy", "plugin", "enable",
+                          self.PID_F])
+        rc, out = self.heal("fleet-plugins:%s" % self.PID_F)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["before"], "MISSING")
+        self.assertEqual(out["after"], "PASS")
+        self.assertTrue(out["healed"])
+        saved = self.row(self.last_run(),
+                         "fleet-plugins:%s" % self.PID_F)
+        self.assertEqual(saved["grade"], "PASS")
+        self.assertIn("healed", saved)
+
+    def test_conflicted_enablement_no_heal_offer(self):
+        pid = "somacomarchy.conversation"
+        self.write_index([
+            {"id": pid, "name": "Conversation",
+             "version": "0.4.3",
+             "repo": "https://example.invalid/conversation",
+             "install": "omarchy plugin add "
+                        "https://example.invalid/c --enable"}])
+        self.install_plugin(pid, "0.4.3",
+                            ("service", "bar-widget", "panel"))
+        # File: not enabled. Running shell (the stub serves
+        # its own config): enabled via bar.layout.
+        self.write_shell_json({"version": 1, "plugins": [],
+                               "disabledPlugins": []})
+        ipc = os.path.join(self.tmp, "ipc.json")
+        with open(ipc, "w") as fh:
+            json.dump({"bar": {"layout": {"right":
+                                          [{"id": pid}]}},
+                       "plugins": [], "disabledPlugins": []},
+                      fh)
+        self.write_stub("omarchy-shell",
+                        'if [ "$1 $2" = "shell ping" ]; then '
+                        'echo pong; fi\n'
+                        'if [ "$1 $2" = "shell '
+                        'listShellConfig" ]; then cat "%s"; '
+                        'fi\nexit 0' % ipc)
+        data = self.run_preflight()
+        row = self.row(data, "fleet-plugins:%s" % pid)
+        self.assertEqual(row["grade"], "UNKNOWN")
+        self.assertEqual(row["state"], "conflicted")
+        self.assertNotIn("healAction", row)
+        rc, out = self.heal("fleet-plugins:%s" % pid)
+        self.assertEqual(rc, 2)
+        self.assertEqual(out["refusal"], "not-healable")
+        self.assertIn("conflict", out["error"])
+
+    def test_heal_all_platform_only_one_attempt_each(self):
+        self.container_box()
+        # The CLI tree with a faithful-enough installer: it
+        # places the command + TUI and writes the block.
+        cli = self.install_plugin(
+            "somacomarchy.cli", "0.2.0", ("service", "panel"))
+        self.write_stub("somacomarchy",
+                        'echo "somacomarchy 0.2.0"',
+                        bindir=os.path.join(cli, "bin"))
+        self.write_stub("somacomarchy-tui", "exit 0",
+                        bindir=os.path.join(cli, "bin"))
+        self.write_py_stub(
+            os.path.join(cli, "bin", "cli-install"),
+            "import os, shutil\n"
+            "tree = os.path.dirname(os.path.dirname("
+            "os.path.abspath(__file__)))\n"
+            "bindir = os.environ[\"SOMACOMARCHY_BIN_DIR\"]\n"
+            "os.makedirs(bindir, exist_ok=True)\n"
+            "for name in (\"somacomarchy\", "
+            "\"somacomarchy-tui\"):\n"
+            "    dst = os.path.join(bindir, name)\n"
+            "    shutil.copy2(os.path.join(tree, \"bin\", "
+            "name), dst)\n"
+            "    os.chmod(dst, 0o755)\n"
+            "with open(os.path.join(os.path.expanduser("
+            "\"~\"), \".bashrc\"), \"a\") as fh:\n"
+            "    fh.write(\"# >>> somacomarchy aliases "
+            "(SOM-DOC-11051) >>>\\n\"\n"
+            "             \"alias panel-chat='x'\\n\"\n"
+            "             \"# <<< somacomarchy aliases "
+            "(SOM-DOC-11051) <<<\\n\")")
+        with open(os.path.join(self.home, ".bashrc"),
+                  "w") as fh:
+            fh.write("# rc\nexport EDITOR=vim\n")
+        data = self.run_preflight()
+        by_id = {r["id"]: r for r in data["items"]}
+        # The boundary witnesses: system rows carry no heal
+        # offer even when they miss or carry a remedyAction.
+        self.assertNotIn("healAction", by_id["rust-toolchain"])
+        self.assertNotIn("healAction",
+                         by_id["chrome-for-testing"])
+        offered = {rid for rid, r in by_id.items()
+                   if r.get("healAction")}
+        self.assertEqual(offered, {
+            "fleet-plugins:%s" % self.PID_C,
+            "aliases-block:.bashrc", "cli-binaries"})
+        rc, out = self.heal("--all-platform")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["attempted"], 3)
+        # Two rows act and heal. The third (cli-binaries)
+        # is fixed as a side effect of the aliases heal —
+        # both rows share the one installer — so its own
+        # attempt meets a fresh PASS and records
+        # skipped-satisfied: one attempt, never re-acted on.
+        self.assertEqual(set(out["healed"]), {
+            "fleet-plugins:%s" % self.PID_C,
+            "aliases-block:.bashrc"})
+        skipped = {r["id"] for r in out["results"]
+                   if r.get("skipped")}
+        self.assertEqual(skipped, {"cli-binaries"})
+        cli_result = next(r for r in out["results"]
+                          if r["id"] == "cli-binaries")
+        self.assertEqual(cli_result["before"], "PASS")
+        saved = self.last_run()
+        self.assertEqual(len(saved["heals"]), 2)
+        healed_rows = {r["id"]: r for r in saved["items"]}
+        self.assertIn("0.2.0", healed_rows[
+            "fleet-plugins:%s" % self.PID_C]["detail"])
+        self.assertEqual(healed_rows["aliases-block:.bashrc"]
+                         ["grade"], "PASS")
+        # The skipped row's fresh grade is patched into the
+        # saved run by its attempt (no heals entry — no act
+        # ran for it), so the saved run converges to the
+        # probed truth and offers it nothing further.
+        self.assertEqual(healed_rows["cli-binaries"]
+                         ["grade"], "PASS")
+        self.assertNotIn("healAction",
+                         healed_rows["cli-binaries"])
+        # Nothing left to heal: a second heal-all attempts
+        # zero rows — one attempt per row per run, and a
+        # healed row carries no further offer.
+        rc, out = self.heal("--all-platform")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["attempted"], 0)
+
+    def test_system_rows_never_gain_a_heal(self):
+        # The boundary is structural: heal_plan matches
+        # platform row shapes only, so no system/toolchain
+        # row — with or without a remedyAction, in any
+        # state — can acquire an offer.
+        for row in (
+                {"id": "rust-toolchain", "grade": "MISSING"},
+                {"id": "cargo", "grade": "MISSING",
+                 "state": "absent"},
+                {"id": "git", "grade": "MISSING",
+                 "remedyAction": {"verb": ["/bin/true"],
+                                  "label": "x",
+                                  "risk": "sensitive"}},
+                {"id": "chrome-for-testing",
+                 "grade": "OPTIONAL"},
+                {"id": "fleet-plugins:somacomarchy.x",
+                 "pid": "somacomarchy.x", "grade": "UNKNOWN",
+                 "state": "conflicted"},
+                {"id": "fleet-plugins:somacomarchy.x",
+                 "pid": "somacomarchy.x", "grade": "MISSING",
+                 "state": "manifest-broken"}):
+            self.assertIsNone(lib.heal_plan(row), row["id"])
+
+    def test_panel_wires_heal(self):
+        qml = open(os.path.join(TREE, "Panel.qml")).read()
+        self.assertIn("bin/preflight-heal", qml)
+        self.assertIn("healAction", qml)
+        self.assertIn("Heal all platform items", qml)
+        self.assertIn("runHeal", qml)
+        self.assertIn("never auto-healed", qml)
+
+
+class TestAliasesInstaller(unittest.TestCase):
+    """Diagnosis (b) regression: the block is the
+    installer's (cli-install, SOM-DOC-11051), so the
+    regression runs the REAL installer into a fake HOME —
+    twice, so the second run prints the founder's exact
+    device observation ("unchanged ~/.bashrc") — and the
+    checker must grade the block it wrote PASS."""
+
+    def probe(self, home):
+        old = dict(os.environ)
+        os.environ.update({"HOME": home})
+        try:
+            rows = lib.probe_aliases_block(
+                {"id": "aliases-block",
+                 "label": "CLI aliases block",
+                 "section": "state", "gradeClass": "required",
+                 "probe": {"kind": "aliases-block"}},
+                lib.Ctx())
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        return rows
+
+    def test_real_installer_block_grades_pass(self):
+        tmp = tempfile.mkdtemp(prefix="preflight-alias-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        home = os.path.join(tmp, "home")
+        os.makedirs(home)
+        installer = os.path.expanduser(
+            "~/workspace/omarchy-plugin/cli-panel/bin/"
+            "cli-install")
+        env = base_env({
+            "HOME": home,
+            "SOMACOMARCHY_BIN_DIR": os.path.join(
+                home, ".local", "bin")})
+        rc, out, err = run(["bash", installer], env)
+        self.assertEqual(rc, 0, err)
+        rc, out, err = run(["bash", installer], env)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("unchanged ~/.bashrc", out)
+        rows = self.probe(home)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["grade"], "PASS")
+        self.assertEqual(rows[0]["state"], "present")
+
+    def test_block_state_generations_and_breakage(self):
+        # Both stamp generations are the same block to the
+        # installer's prefix rule; a begin marker without
+        # an end marker is its error state, not a block.
+        for stamp in ("SOM-DOC-11035", "SOM-DOC-11051"):
+            text = ("# >>> somacomarchy aliases (%s) >>>\n"
+                    "alias x='y'\n"
+                    "# <<< somacomarchy aliases (%s) <<<\n"
+                    % (stamp, stamp))
+            self.assertEqual(lib.alias_block_state(text),
+                             "present")
+        self.assertEqual(
+            lib.alias_block_state(
+                "# >>> somacomarchy aliases >>>\n"
+                "alias x='y'\n"),
+            "broken")
+        self.assertEqual(lib.alias_block_state("export A=1\n"),
+                         "absent")
+        # An end marker before the begin marker does not
+        # pair: the begin stands without an end after it,
+        # which is the installer's error state too.
+        self.assertEqual(
+            lib.alias_block_state(
+                "# <<< somacomarchy aliases <<<\n"
+                "# >>> somacomarchy aliases >>>\n"),
+            "broken")
 
 
 if __name__ == "__main__":
