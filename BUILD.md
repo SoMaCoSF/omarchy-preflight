@@ -154,3 +154,21 @@ braces, 285/285 parens, 51/51 brackets; Probe.qml 11/11,
   already serving, the fixture's bind yields and the checks
   grade the real answerer — the same posture the skill's
   fixture took.
+
+## Landing (2026-12-02, founder's 19:15 PT confirmation)
+
+- Repo created PUBLIC: SoMaCoSF/omarchy-preflight, plugin tree at
+  root, manifest at root. Initial push head `f3c22c9` (ls-remote
+  verified); the suite was then run from a fresh clone of the
+  pushed copy: 12/12 OK.
+- Super repo SoMaCoSF/somacomarchy-plugins @ `30ee85e`: fleet.json
+  gained the preflight entry (9 entries; diff was the entry only),
+  README gained the table row, the Preflight section, and the
+  evidence line; `diagrams/wire-preflight.svg` landed and the
+  generator gained its wire-in call (determinism verified: the
+  other nine diagrams regenerate byte-identical). All four changed
+  files raw-URL verified against the landed bytes.
+- The fleet map (fleet-map.svg) was NOT extended: its ring is the
+  chat surfaces around the serve, and preflight is a checker, not
+  a surface — its wire-in carries the diagram duty. Named here as
+  the deliberate remainder, not an oversight.
