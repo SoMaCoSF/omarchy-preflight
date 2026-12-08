@@ -509,7 +509,7 @@ class TestBootStandup(PathingCase):
                                         {"rex": "up"})
             boot.lib.load_manifest = lambda: (
                 {"items": [{"id": "pathing-suite"}]}, "seed")
-            boot.lib.run_checks = lambda selected_ids=None: run
+            boot.lib.run_checks = lambda selected_ids=None: (run, 0)
             pathinglib.Surfaces = lambda: self.surf
             rc = boot.main([])
         finally:
