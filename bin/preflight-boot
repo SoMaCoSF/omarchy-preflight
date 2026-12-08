@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""preflight-boot (SOM-DOC-11144): the boot-time runner. At
+Somacomarchy startup (systemd user unit
+somacomarchy-preflight-boot.service) it waits — bounded — for
+the serves the harness grades (Rex, the tesserax serve, the
+web portal) to settle, then runs the FULL Preflight, pathing
+group included, and lands Preflight's standup statement
+(SOM-DOC-11143) where Main reads standing: standup.json +
+standup-log.jsonl in the preflight state dir, and a kind
+"standup" record in imbuuid-mem. The run's pathing scorecard
+is persisted and mem-written by the suite itself.
+
+The runner observes and reports only: it changes no serve's
+autostart policy and starts nothing. A stack that never
+settles is graded as it stands when the bound expires — the
+legs name what is down; nothing is laundered into green.
+
+Bounds (env-overridable, recorded in the standup):
+PREFLIGHT_BOOT_SETTLE — total settle budget seconds (240)
+PREFLIGHT_BOOT_POLL   — settle poll interval seconds (5)
+
+Exit: 0 whenever the boot run completed and the standing was
+published — a NOT GREEN standing is a published result, not a
+runner failure (and a CLIENT-ONLY leg means all-PASS is
+unreachable by construction, so a failure exit would leave
+the unit permanently "failed" and train its reader to ignore
+it). Exit 2 when the run itself could not be produced.
+"""
+
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pathinglib  # noqa: E402
+import preflightlib as lib  # noqa: E402
+
+STANDUP_KIND = "standup"
+SETTLE_DEFAULT = 240
+POLL_DEFAULT = 5
+
+
+def _env_seconds(name, default):
+    try:
+        value = int(os.environ.get(name) or default)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def settle(surf, budget=None, poll=None):
+    """Poll the graded serves until all present ones answer, or
+    the budget expires. Absent surfaces are settled-absent at
+    once (their legs grade UNAVAILABLE; waiting cannot install
+    them). Returns (ready, waited_seconds, states)."""
+    budget = _env_seconds("PREFLIGHT_BOOT_SETTLE",
+                          SETTLE_DEFAULT) if budget is None \
+        else budget
+    poll = _env_seconds("PREFLIGHT_BOOT_POLL",
+                        POLL_DEFAULT) if poll is None else poll
+    started = time.time()
+    states = {}
+
+    def check():
+        probe, _ = surf.rex_probe()
+        if surf.rex_probe_path() is None:
+            states["rex"] = "absent"
+        elif probe is not None and \
+                (probe.get("server") or {}).get("state") == "up":
+            states["rex"] = "up"
+        else:
+            states["rex"] = "waiting"
+        port = surf.tessera_port()
+        if not port:
+            states["tessera"] = "absent"
+        elif surf.http_status(
+                "http://127.0.0.1:%d/health" % port,
+                timeout=5) == 200:
+            states["tessera"] = "up"
+        else:
+            states["tessera"] = "waiting"
+        status, _ = surf.web_status()
+        if surf.web_ctl_path() is None:
+            states["web"] = "absent"
+        elif status is not None and status.get("running"):
+            states["web"] = "up"
+        else:
+            states["web"] = "waiting"
+        return all(v != "waiting" for v in states.values())
+
+    ready = check()
+    while not ready and time.time() - started < budget:
+        time.sleep(poll)
+        ready = check()
+    return ready, round(time.time() - started, 1), states
+
+
+def standup_path():
+    return os.path.join(lib.state_dir(), "standup.json")
+
+
+def standup_log_path():
+    return os.path.join(lib.state_dir(), "standup-log.jsonl")
+
+
+def load_prior_standup():
+    try:
+        with open(standup_path()) as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _verdict_for(prior, current):
+    """The 11143 §4 mapping over grade values: a leg with no
+    prior grade is unknown; equal grades restored; a prior real
+    grade whose current grade is UNAVAILABLE is lost (the
+    path's evidence is gone); any other change is changed."""
+    if prior is None:
+        return "unknown"
+    if prior == current:
+        return "restored"
+    if current == "UNAVAILABLE":
+        return "lost"
+    return "changed"
+
+
+def compose_standup(run, record, prior, settle_info):
+    prior_legs = {}
+    prior_run = {}
+    if prior:
+        prior_state = prior.get("post_state") or {}
+        prior_legs = prior_state.get("pathing") or {}
+        prior_run = prior_state
+    checks = []
+    unknowns = []
+    for row in record["legs"]:
+        before = prior_legs.get(row["leg"])
+        verdict = _verdict_for(before, row["grade"])
+        checks.append({"element": "pathing:%s" % row["leg"],
+                       "prior": before, "current": row["grade"],
+                       "verdict": verdict})
+        if row["grade"] == "UNAVAILABLE":
+            unknowns.append("pathing:%s unavailable: %s"
+                            % (row["leg"], row["receipt"]))
+    verdict_text = run["verdict"].split(" — ")[0]
+    prior_verdict = prior_run.get("verdict")
+    checks.append({"element": "run-verdict",
+                   "prior": prior_verdict,
+                   "current": verdict_text,
+                   "verdict": _verdict_for(
+                       prior_verdict, verdict_text)})
+    missing = run["counts"].get("MISSING", 0) + \
+        run["counts"].get("FAIL", 0)
+    prior_missing = prior_run.get("notReady")
+    checks.append({"element": "not-ready-count",
+                   "prior": prior_missing, "current": missing,
+                   "verdict": _verdict_for(prior_missing, missing)})
+    if prior is None:
+        unknowns.append("no prior boot standing on record — "
+                        "this run is the baseline")
+    ready, waited, states = settle_info
+    passed = record["counts"].get("PASS", 0)
+    summary = ("standup %s %s · launch · pathing %s — %d/%d legs "
+               "pass · run %s · settle %s in %ss (%s)"
+               % (pathinglib.PLUGIN_ID, record["version"],
+                  record["overall"], passed, len(record["legs"]),
+                  verdict_text,
+                  "ready" if ready else "expired", waited,
+                  ", ".join("%s %s" % kv
+                            for kv in sorted(states.items()))))
+    statement = {
+        "schema": "somacomarchy.standup/1",
+        "plugin": pathinglib.PLUGIN_ID,
+        "version": record["version"],
+        "fired_at": record["checkedAt"],
+        "trigger": "launch",
+        "prior_state": ({"verdict": prior_verdict,
+                         "notReady": prior_missing,
+                         "pathing": prior_legs} if prior else None),
+        "post_state": {"verdict": verdict_text,
+                       "notReady": missing,
+                       "pathing": {row["leg"]: row["grade"]
+                                   for row in record["legs"]},
+                       "overall": record["overall"]},
+        "checks": checks,
+        "unknowns": unknowns,
+        "settle": {"ready": ready, "waitedSeconds": waited,
+                   "states": states,
+                   "budgetSeconds": _env_seconds(
+                       "PREFLIGHT_BOOT_SETTLE", SETTLE_DEFAULT),
+                   "pollSeconds": _env_seconds(
+                       "PREFLIGHT_BOOT_POLL", POLL_DEFAULT)},
+        "mem_record": None,
+        "summary": summary[:160],
+    }
+    return statement
+
+
+def publish_standup(surf, statement):
+    os.makedirs(lib.state_dir(), exist_ok=True)
+    tmp = standup_path() + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(statement, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, standup_path())
+    with open(standup_log_path(), "a") as fh:
+        fh.write(json.dumps(statement, sort_keys=True) + "\n")
+    # mem: kind standup is registered by the fleet's standup
+    # writers; register it here too if a box lacks it, then
+    # write the record and land its id back in the statement.
+    kinds = surf.mem_kinds()
+    if kinds is not None and STANDUP_KIND not in kinds:
+        surf.mem_kind_add(
+            STANDUP_KIND,
+            "Standup statements (SOM-DOC-11143)")
+    ok, receipt = surf.mem_add(
+        STANDUP_KIND, pathinglib.PLUGIN_ID, statement["summary"],
+        json.dumps(statement, sort_keys=True))
+    if ok:
+        record_id = receipt.replace("mem record ", "") \
+            if receipt.startswith("mem record ") else None
+        if record_id:
+            statement["mem_record"] = record_id
+            with open(tmp, "w") as fh:
+                json.dump(statement, fh, indent=1, sort_keys=True)
+                fh.write("\n")
+            os.replace(tmp, standup_path())
+    return ok, receipt
+
+
+def main(argv):
+    surf = pathinglib.Surfaces()
+    ready, waited, states = settle(surf)
+    print("settle: %s after %ss — %s"
+          % ("ready" if ready else "budget expired", waited,
+             ", ".join("%s %s" % kv
+                       for kv in sorted(states.items()))))
+    try:
+        manifest = lib.load_manifest()
+    except lib.PreflightError as exc:
+        print("preflight-boot: %s" % exc, file=sys.stderr)
+        return 2
+    all_ids = [item["id"] for item in manifest["items"]]
+    run = lib.run_checks(selected_ids=all_ids)
+    record = pathinglib.load_previous()
+    if record is None:
+        print("preflight-boot: the run produced no pathing "
+              "scorecard", file=sys.stderr)
+        return 2
+    print(pathinglib.format_scorecard(record))
+    print(lib.format_text(run))
+    prior = load_prior_standup()
+    statement = compose_standup(run, record, prior,
+                                (ready, waited, states))
+    ok, receipt = publish_standup(surf, statement)
+    print("standup: %s — %s"
+          % (statement["summary"],
+             receipt if ok else "mem not written: %s" % receipt))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

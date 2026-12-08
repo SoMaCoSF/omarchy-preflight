@@ -126,8 +126,8 @@ PLUGIN_NAME = "Preflight"
 REPO_URL = "https://github.com/SoMaCoSF/omarchy-preflight"
 SURFACE = "preflight"
 
-GRADES = ("PASS", "MISSING", "OPTIONAL", "UNKNOWN",
-          "INSTALLING", "MANUAL")
+GRADES = ("PASS", "MISSING", "FAIL", "OPTIONAL", "UNKNOWN",
+          "INSTALLING", "CLIENT-ONLY", "MANUAL")
 PROBE_KINDS = (
     "which", "which-all", "cmd", "json-file", "python-module",
     "file", "dir", "tcp", "manual",
@@ -136,7 +136,7 @@ PROBE_KINDS = (
     "forma-install", "aliases-block", "forma-mcp", "mcp-scan",
     "cli-binaries", "cli-invocations", "container-records",
     "container-fleet", "rust-toolchain", "forma-probe",
-    "vercel",
+    "vercel", "pathing",
 )
 GRADE_CLASSES = ("required", "optional", "manual")
 REMEDY_RISKS = ("act", "sensitive")
@@ -2613,6 +2613,30 @@ def probe_container_fleet(item, ctx):
         remedy="")]
 
 
+def probe_pathing(item, ctx):
+    """The pathing suite (SOM-DOC-11144): one generator item,
+    one row per leg line, graded by bin/pathinglib.py — the
+    suite's own module, so the leg receipts and the standalone
+    scorecard (bin/preflight-pathing) are one code path. The
+    suite's UNAVAILABLE grade (a surface not installed or not
+    runnable from here) renders as UNKNOWN with its reason, the
+    harness rule; PASS / FAIL / CLIENT-ONLY carry through. The
+    suite persists its scorecard and writes its mem record as
+    part of the run, wherever the run happens."""
+    import pathinglib
+    record = pathinglib.run_suite()
+    rows = []
+    for leg in record["legs"]:
+        grade = leg["grade"]
+        if grade == "UNAVAILABLE":
+            grade = "UNKNOWN"
+        rows.append(result(
+            item, grade, leg["receipt"],
+            remedy=leg.get("remedy") or None,
+            label=leg["label"], rid="pathing:" + leg["leg"]))
+    return rows
+
+
 PROBES = {
     "which": probe_which,
     "which-all": probe_which_all,
@@ -2642,6 +2666,7 @@ PROBES = {
     "rust-toolchain": probe_rust_toolchain,
     "forma-probe": probe_forma_probe,
     "vercel": probe_vercel,
+    "pathing": probe_pathing,
 }
 
 
@@ -2651,7 +2676,10 @@ def run_checks(selected_ids=None):
     """Execute the manifest in force. selected_ids None runs
     every item; otherwise only items whose id is in the list run
     (generators expand only when their own id is selected). The
-    run is read-only toward the box; its writes land in this
+    run is read-only toward the box — the one exception is the
+    pathing group (SOM-DOC-11144), an exercise group that
+    creates and destroys its own probe session and restores
+    the panel window set it found. Its writes land in this
     plugin's state dir (last-run.json, runs.jsonl, verdicts)
     plus the imbuuid-mem receipt when the mem plugin is present.
     Returns (run dict, exit code)."""
@@ -2702,7 +2730,7 @@ def run_checks(selected_ids=None):
     }
     run["memReceipt"] = write_receipt(run)
     persist_run(run)
-    return run, (1 if missing else 0)
+    return run, (1 if missing or counts.get("FAIL", 0) else 0)
 
 
 def mem_add_path():
@@ -3654,9 +3682,15 @@ def verdict_for(counts):
     patcher, so a healed run's verdict is the verdict a
     fresh run would print."""
     missing = counts.get("MISSING", 0)
-    if missing:
-        return "NOT READY — %d required item(s) MISSING, " \
-               "each with its remedy in the results." % missing
+    failed = counts.get("FAIL", 0)
+    if missing or failed:
+        parts = []
+        if missing:
+            parts.append("%d required item(s) MISSING" % missing)
+        if failed:
+            parts.append("%d pathing leg(s) FAIL" % failed)
+        return "NOT READY — " + ", ".join(parts) + \
+            ", each with its remedy in the results."
     return "READY on every required item this run could " \
            "grade. MANUAL items are listed, not graded."
 
@@ -3867,12 +3901,16 @@ def build_status():
 
 
 def format_text(run):
+    scope = "read-only: nothing was installed or started"
+    if any(it.get("section") == "pathing" for it in run["items"]):
+        scope = ("read-only toward the box, except the pathing "
+                 "group, which exercises its own probe session "
+                 "and panel summon and restores both")
     lines = ["OMARCHY PREFLIGHT — somacomarchy fleet box check "
              "(SOM-DOC-11044; design source SOM-DOC-11036)",
-             "home: %s · %s · manifest: %s · read-only: nothing "
-             "was installed or started"
+             "home: %s · %s · manifest: %s · %s"
              % (run["home"], run["checkedAt"],
-                run["manifestSource"]),
+                run["manifestSource"], scope),
              ""]
     cur = None
     for it in run["items"]:

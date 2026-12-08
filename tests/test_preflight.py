@@ -149,6 +149,15 @@ Coverage:
     asserted modulo exactly the plugin-only rows (the
     v0.1.1 mechanism, extended to generated ids), and the
     fixture asserts the generated id set exactly.
+  - pathing suite (v0.5.0, SOM-DOC-11144): the pathing
+    generator item joins the seed as a plugin-only row set
+    (V050_*); in the fixture its client leg grades
+    CLIENT-ONLY by construction and the other seven legs
+    UNKNOWN (their surfaces are absent), never failing the
+    run. The suite's own grading — legs against fake
+    surfaces, the probe-session exercise contract, the
+    compare diff, the settle bounds, the boot standup —
+    lives in tests/test_pathing.py.
 """
 
 import datetime
@@ -235,6 +244,31 @@ V044_IDS = {"forma-install", "forma-geometry-bridge"}
 V046_LABELS = {"gh (GitHub CLI)", "vercel (Vercel CLI)"}
 V046_IDS = {"gh", "vercel"}
 
+# The v0.5.0 pathing rows (SOM-DOC-11144), same mechanism:
+# the pathing generator item is plugin-only (the skill
+# checker predates the suite), so parity is asserted
+# modulo its eight leg rows. In the fixture the model-lane
+# leg PASSes against the models listener and the client
+# leg grades CLIENT-ONLY by construction; the other six
+# legs grade UNKNOWN (their surfaces are not in the
+# fixture), which never fails the run.
+V050_LABELS = {
+    "Tailnet legs (OS + Rex device)",
+    "Rex server readiness (cross-box server side)",
+    "Windows attach (OMEN-01 to OMEN-02)",
+    "Portal doors (loopback, Serve, LAN)",
+    "Model lane (serve + ask round trip)",
+    "Through Rex to the model",
+    "Standup + logging witness",
+    "Panel summon path (via Rex terminal)",
+}
+V050_IDS = {
+    "pathing:tailnet", "pathing:rex-server",
+    "pathing:windows-attach", "pathing:doors",
+    "pathing:model-lane", "pathing:rex-model",
+    "pathing:witness", "pathing:summon",
+}
+
 
 def plugin_only(item):
     """A run row the skill checker does not emit: a named
@@ -244,6 +278,7 @@ def plugin_only(item):
         or item["label"] in V030_LABELS \
         or item["label"] in V044_LABELS \
         or item["label"] in V046_LABELS \
+        or item["label"] in V050_LABELS \
         or bool(GENERATED_ID.match(item["id"]))
 
 
@@ -686,6 +721,25 @@ def build_fixture(root):
     return home, bindir
 
 
+class ModelsListener(Listener):
+    """The tessera serve stand-in for the pathing suite
+    (v0.5.0): the generic Listener's {"status":"ok"} answer
+    satisfies the serve row's /health contract but is not a
+    models payload, so the serve port's answerer speaks
+    /v1/models — one model, the launched window. Its 200
+    still satisfies /health, so the serve row is unmoved."""
+
+    _BODY = json.dumps({
+        "object": "list",
+        "data": [{"id": "qwen3-0.6b", "max_model_len": 16384}],
+    }).encode()
+    RESPONSE = (b"HTTP/1.1 200 OK\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Content-Length: "
+                + str(len(_BODY)).encode()
+                + b"\r\nConnection: close\r\n\r\n" + _BODY)
+
+
 class FixtureCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -697,7 +751,8 @@ class FixtureCase(unittest.TestCase):
             "PATH": cls.bindir + ":/usr/bin:/bin",
             "PREFLIGHT_STATE_DIR": cls.state,
         })
-        cls.listeners = [Listener(p) for p in (8765, 8791, 18765)]
+        cls.listeners = [Listener(8765), Listener(8791),
+                         ModelsListener(18765)]
         for lst in cls.listeners:
             lst.start()
 
@@ -826,8 +881,8 @@ class TestManifestShape(unittest.TestCase):
     def test_seed_parses_and_validates(self):
         data = json.load(open(os.path.join(TREE, "checks.json")))
         self.assertEqual(lib.validate_manifest(data), [])
-        self.assertEqual(len(data["sections"]), 10)
-        self.assertEqual(len(data["items"]), 53)
+        self.assertEqual(len(data["sections"]), 11)
+        self.assertEqual(len(data["items"]), 54)
 
     def test_no_item_hardcoded_in_runner(self):
         # The runner holds probe logic only: no seed item label
@@ -904,7 +959,12 @@ REMEDY_IDS = {
 # the manifest note's forma-probe sentence grows the
 # v0.4.7 clause — the baseline is re-pinned here at
 # the v0.4.7 bytes.
-SEED_V011_DIGEST = "8f64314e9ced8e791a8e196eba792c65a41a9d346f41c069aec984e505ab34cc"
+# v0.5.0 adds the pathing section and its one generator
+# item (probe kind pathing, no remedyAction — the legs
+# carry their own remedies), and extends the manifest
+# note's probe vocabulary — the baseline is re-pinned
+# here at the v0.5.0 bytes.
+SEED_V011_DIGEST = "f4037fd54590c18bc69f70f7f800cb9d20531d2e43ddf881c0db36be23ecf9df"
 
 
 class TestRemedyShape(unittest.TestCase):
@@ -962,9 +1022,10 @@ class TestFixtureRun(FixtureCase):
     def test_fixture_grades_clean_80(self):
         rc, data = self.plugin_run()
         self.assertEqual(rc, 0)
-        self.assertEqual(len(data["items"]), 82)
+        self.assertEqual(len(data["items"]), 90)
         self.assertEqual(data["counts"], {
-            "PASS": 68, "OPTIONAL": 8, "MANUAL": 6})
+            "PASS": 68, "OPTIONAL": 8, "MANUAL": 6,
+            "UNKNOWN": 7, "CLIENT-ONLY": 1})
         self.assertEqual(data["manifestSource"], "seed")
         grades = {i["id"]: i["grade"] for i in data["items"]}
         # v0.4.4: both forma requirement rows grade from
@@ -987,6 +1048,19 @@ class TestFixtureRun(FixtureCase):
             self.assertEqual(grades[nid], "PASS",
                              "tree item %s must PASS its "
                              "fixture records" % nid)
+        # v0.5.0: the pathing rows against the fixture — the
+        # client leg is CLIENT-ONLY by construction; the
+        # other seven legs grade UNKNOWN (their surfaces are
+        # absent from the fixture: no rex, no web, no mem,
+        # no tailscale, and the fixture conversation plugin
+        # carries no ask verb — the model lane reads the
+        # models listener fine and still cannot complete) —
+        # and UNKNOWN never fails the run (rc 0 above).
+        self.assertEqual(grades["pathing:windows-attach"],
+                         "CLIENT-ONLY")
+        for lid in V050_IDS - {"pathing:windows-attach"}:
+            self.assertEqual(grades[lid], "UNKNOWN",
+                             "pathing leg %s" % lid)
         # The generated aspect rows, per installed plugin:
         # four each for the verb-carrying five, two for the
         # manager (its tree carries no update verb, so the
@@ -1040,10 +1114,11 @@ class TestFixtureRun(FixtureCase):
                       if i["id"] in NEW_IDS
                       or i["id"] in V030_SEED_IDS
                       or i["id"] in V044_IDS
-                      or i["id"] in V046_IDS}
+                      or i["id"] in V046_IDS
+                      or i["id"] in V050_IDS}
         self.assertEqual(seed_extra,
                          NEW_LABELS | V030_LABELS | V044_LABELS
-                         | V046_LABELS)
+                         | V046_LABELS | V050_LABELS)
         gen_extra = {i["id"] for i in extra
                      if GENERATED_ID.match(i["id"])}
         self.assertEqual(len(extra),
@@ -1589,15 +1664,15 @@ class TestManifestEditing(FixtureCase):
         # The override is in force and the runner obeys it.
         rc, data = self.plugin_run()
         self.assertEqual(data["manifestSource"], "override")
-        self.assertEqual(data["manifestItems"], 54)
-        self.assertEqual(len(data["items"]), 83)
+        self.assertEqual(data["manifestItems"], 55)
+        self.assertEqual(len(data["items"]), 91)
         grades = {i["id"]: i["grade"] for i in data["items"]}
         self.assertEqual(grades["frobnicator-cli"], "PASS")
         # Remove restores the count; reset restores the seed.
         rc, out = self.manifest("remove", "--id", "frobnicator-cli")
         self.assertEqual(rc, 0)
         rc, data = self.plugin_run()
-        self.assertEqual(data["manifestItems"], 53)
+        self.assertEqual(data["manifestItems"], 54)
         rc, out = self.manifest("reset")
         self.assertEqual(rc, 0)
         rc, data = self.plugin_run()

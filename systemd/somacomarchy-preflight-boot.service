@@ -1,0 +1,13 @@
+[Unit]
+Description=Preflight boot standing — full harness run incl. the pathing suite (SOM-DOC-11144)
+After=graphical-session.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.config/omarchy/plugins/somacomarchy.preflight/bin/preflight-boot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+TimeoutStartSec=1200
+
+[Install]
+WantedBy=graphical-session.target

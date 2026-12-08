@@ -233,6 +233,71 @@ internal installs; Preflight grades them from the
 plugin's probe — and forma's three rows are its only
 instances.
 
+## Pathing — cross-box, end to end (v0.5.0, SOM-DOC-11144)
+
+The bring-up harness now tests the cross-box pathing
+**all the way**, as a first-class check group (section
+11, one generator item, eight graded lines):
+
+1. **Tailnet legs** — the OS node online on the gmail
+   tailnet, and the Rex device leg running, both read
+   live (tailscale status, rex-probe).
+2. **Rex server readiness** — server up, its Tailscale
+   leg running with HTTPS available, the keepalive
+   session present: the server side of the Windows
+   attach.
+3. **Windows attach** — CLIENT-ONLY, by construction:
+   the attach originates on the Windows client, so the
+   box grades it from the founder's receipt (`rex -S
+   omen-02 ls` on OMEN-01, 2026-12-07), never as a pass
+   it cannot earn.
+4. **Portal doors** — loopback 200; the Tailscale Serve
+   door 200 over HTTPS; the LAN door 403 without the
+   key and 200 with it. The key is fetched at run time
+   through `web-ctl lan-url` and never printed or
+   stored — receipts carry status codes only.
+5. **Model lane** — the tesserax serve answers
+   /v1/models with the launched recipe and window, and
+   a conversation-ask round trip returns.
+6. **Through Rex to the model** — a probe Rex session
+   runs the ask **inside its terminal block**; the
+   reply is read back, the session destroyed, the
+   session count verified restored.
+7. **Standup + logging witness** — the latest standup
+   records for rex and tessera stand in imbuuid-mem,
+   and the rex receipts log parses: the restart witness
+   is scaffolded before a reboot test leans on it.
+8. **Panel summon path** — one panel summoned and
+   hidden through the Rex terminal (the 11120 pattern),
+   its window witnessed both ways, the window set
+   restored as found.
+
+`bin/preflight-pathing` runs the suite standalone: a
+scorecard (one line per leg — name, grade, receipt) +
+the JSON record. Every run stores its scorecard
+(`pathing-last.json`, history in `pathing-runs.jsonl`)
+and writes it to imbuuid-mem as kind **pathing**; the
+record carries a compare block against the previous
+scorecard — run it before a hard reboot and after,
+and the changed legs are named. Overall standing:
+GREEN only when every leg passes; BOX-GREEN when
+every box-gradable leg passes and the only non-pass
+line is the CLIENT-ONLY one, named beside it; NOT
+GREEN otherwise, with the legs named.
+
+`bin/preflight-boot` is the boot-time runner: the
+systemd user unit `somacomarchy-preflight-boot.service`
+(shipped in `systemd/`) runs it at graphical-session
+start. It waits — bounded (240s budget, 5s polls;
+`PREFLIGHT_BOOT_SETTLE` / `PREFLIGHT_BOOT_POLL`) — for
+Rex, the tesserax serve and the web portal to settle
+rather than grading a half-booted stack, runs the
+**full** harness, and lands Preflight's standup
+statement (SOM-DOC-11143) where Main reads standing:
+`standup.json` in the state dir plus a kind `standup`
+mem record. The runner observes and reports only; it
+changes no serve's autostart policy.
+
 ## The checklist is data
 
 `checks.json` in this tree is the **seed manifest**: every check

@@ -653,15 +653,17 @@ Item {
   function gradeColor(grade) {
     if (grade === "PASS") return "#7fb069"
     if (grade === "MISSING") return "#c0392b"
+    if (grade === "FAIL") return "#e67e22"
     if (grade === "UNKNOWN") return "#C9A227"
     if (grade === "INSTALLING") return "#C9A227"
+    if (grade === "CLIENT-ONLY") return "#5dade2"
     return Qt.darker(Color.foreground, 1.4)
   }
 
   function countsText(run) {
     if (!run || !run.counts) return ""
     var parts = []
-    var order = ["PASS", "MISSING", "OPTIONAL", "UNKNOWN", "INSTALLING", "MANUAL"]
+    var order = ["PASS", "MISSING", "FAIL", "OPTIONAL", "UNKNOWN", "INSTALLING", "CLIENT-ONLY", "MANUAL"]
     for (var i = 0; i < order.length; i++)
       if (run.counts[order[i]]) parts.push(order[i] + " " + run.counts[order[i]])
     return parts.join(" · ")

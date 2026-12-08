@@ -82,3 +82,39 @@ re-derives. Two reading rules come with it:
   error quoted verbatim in the detail. The remedy is the same
   install verb run again — a failed build is the absence it
   explains, with the reason attached.
+
+## Plugin note (v0.5.0 — not part of the excerpt above)
+
+The pathing group (SOM-DOC-11144) is the one deliberate
+exception to the read-only rule, and it is bounded like the
+remedy exception: the group **exercises** — it creates its
+own probe Rex session, runs an ask inside its terminal,
+summons and hides a panel, destroys the session, and
+verifies the session count and the panel window set are
+restored exactly as found. It starts nothing, installs
+nothing, and touches no other session; the keepalive session
+is read, never written. It runs only when its section is
+selected (the boot runner selects everything).
+
+Three grade words join the vocabulary with it:
+
+- **FAIL** — a pathing leg whose surface answered and the
+  path did not hold: the door answered the wrong code, the
+  ask did not return, the session count did not restore.
+  FAIL counts toward NOT READY and the run's exit code,
+  exactly like MISSING.
+- **CLIENT-ONLY** — a leg the box cannot run by
+  construction (the Windows-originated attach). It is graded
+  from its own receipt — the founder's, cited on the row —
+  never faked as a pass, and it never fails a run.
+- A leg whose surface is not installed or cannot be run
+  grades **UNKNOWN** with the reason, the standing rule;
+  the standalone scorecard (bin/preflight-pathing) prints
+  that state as UNAVAILABLE. No leg is ever silently
+  dropped: the group always emits its eight lines.
+
+The scorecard's overall standing follows the same honesty:
+GREEN only when every leg passes; BOX-GREEN when every
+box-gradable leg passes and the only non-pass lines are
+CLIENT-ONLY, named beside the standing; otherwise NOT
+GREEN with the non-passing legs named.

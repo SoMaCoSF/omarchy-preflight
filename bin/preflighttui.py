@@ -103,7 +103,7 @@ class Tui:
         self.run["verdict"] = lib.verdict_for(counts)
 
     def exit_code(self):
-        return 1 if any(r["grade"] == "MISSING"
+        return 1 if any(r["grade"] in ("MISSING", "FAIL")
                         for r in self.rows) else 0
 
     # -------------------------------------------------- render
