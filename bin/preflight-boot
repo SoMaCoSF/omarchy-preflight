@@ -239,7 +239,7 @@ def main(argv):
              ", ".join("%s %s" % kv
                        for kv in sorted(states.items()))))
     try:
-        manifest = lib.load_manifest()
+        manifest, _source = lib.load_manifest()
     except lib.PreflightError as exc:
         print("preflight-boot: %s" % exc, file=sys.stderr)
         return 2

@@ -488,6 +488,44 @@ class TestBootStandup(PathingCase):
         self.assertTrue(ready)
         self.assertEqual(states["rex"], "up")
 
+    def test_boot_main_publishes_a_standup(self):
+        # The runner end to end against fakes: settle ready,
+        # the full run, the standup landed in the state dir
+        # with its mem record id backfilled. (The first live
+        # unit exercise caught main() misreading
+        # load_manifest's (manifest, source) tuple — this
+        # test is the fence.)
+        record = pathinglib.run_suite(self.surf, write=True)
+        run = {"tool": "omarchy-preflight", "home": "/fake",
+               "checkedAt": record["checkedAt"],
+               "manifestSource": "seed", "items": [],
+               "counts": {"PASS": 90},
+               "verdict": "READY on every required item",
+               "memReceipt": "mem record x"}
+        orig = (boot.settle, boot.lib.load_manifest,
+                boot.lib.run_checks, pathinglib.Surfaces)
+        try:
+            boot.settle = lambda surf: (True, 0.1,
+                                        {"rex": "up"})
+            boot.lib.load_manifest = lambda: (
+                {"items": [{"id": "pathing-suite"}]}, "seed")
+            boot.lib.run_checks = lambda selected_ids=None: run
+            pathinglib.Surfaces = lambda: self.surf
+            rc = boot.main([])
+        finally:
+            (boot.settle, boot.lib.load_manifest,
+             boot.lib.run_checks, pathinglib.Surfaces) = orig
+        self.assertEqual(rc, 0)
+        stmt = boot.load_prior_standup()
+        self.assertIsNotNone(stmt)
+        self.assertEqual(stmt["plugin"], "somacomarchy.preflight")
+        self.assertEqual(stmt["post_state"]["overall"],
+                         "BOX-GREEN")
+        self.assertEqual(stmt["mem_record"], "mem:new")
+        with open(boot.standup_log_path()) as fh:
+            self.assertEqual(
+                len(fh.read().strip().splitlines()), 1)
+
     def test_settle_expires_and_grades_as_it_stands(self):
         class Down(FakeSurfaces):
             def rex_probe(self):
