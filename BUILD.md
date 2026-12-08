@@ -2210,3 +2210,61 @@ OPTIONAL 8 · MANUAL 6, exit 0); the clone was removed
 after the proof. The fleet index row
 (somacomarchy-plugins) moves to 0.4.7 — WITNESS's act,
 not this build's.
+
+## v0.5.0 — the pathing suite + boot standing (SOM-DOC-11144)
+
+The bring-up harness gains the cross-box pathing test as a
+first-class check group: section 11, one generator item
+(`pathing-suite`, probe kind `pathing`), eight graded
+lines from `bin/pathinglib.py` — tailnet legs, Rex server
+readiness, the Windows attach (CLIENT-ONLY by
+construction, graded from the founder's `rex -S omen-02
+ls` receipt, never faked), the portal doors (loopback /
+Serve / LAN 403-without-key, 200-with; the key fetched at
+run time and never printed or stored), the model lane,
+through Rex to the model (the ask runs inside a probe
+session's terminal block; the reply is read from its
+output file; the session is destroyed and the count
+verified restored), the standup/logging witness, and the
+panel summon path (the 11120 pattern via the Rex
+terminal). Two grade words join the vocabulary: FAIL
+(counts toward NOT READY and the run exit) and
+CLIENT-ONLY. A leg whose surface cannot run grades
+UNKNOWN with its reason (the suite's UNAVAILABLE);
+no leg is ever silently dropped.
+
+Every run persists its scorecard (pathing-last.json,
+pathing-runs.jsonl), carries a compare block against the
+previous scorecard (the reboot scorecard), and writes
+kind `pathing` to imbuuid-mem (check-then-add through
+mem-kind, the 11142 precedent). `bin/preflight-pathing`
+runs it standalone. Overall: GREEN iff all legs pass;
+BOX-GREEN iff every box-gradable leg passes and the only
+non-pass lines are CLIENT-ONLY, named beside it; NOT
+GREEN otherwise, legs named.
+
+`bin/preflight-boot` is the boot standing: the systemd
+user unit `somacomarchy-preflight-boot.service` runs it
+at graphical-session start — bounded settle (240s
+budget, 5s polls) for Rex / tessera / web, the FULL
+harness, then Preflight's SOM-DOC-11143 standup landed
+in standup.json + a kind `standup` mem record, where
+Main reads standing. The runner observes and reports
+only. Full record: BUILD-NOTE-11144.md.
+
+Live on OMEN-02 (2026-12-07): the suite grades BOX-GREEN
+(7 PASS + the CLIENT-ONLY line), the compare block named
+the two legs the first live run's own bugs had failed
+(doors, rex-model — both fixed and fenced); the boot
+unit exercised from cold: Result=success, the standup in
+mem (7cc11b6a-…) and in Main's feed; the full run's own
+verdict stands NOT READY on two pre-existing MISSING
+items (vercel, forma-geometry-bridge), printed beside
+the pathing standing, neither laundered. Suites: 161/161
+green on the VM on final bytes; the box's installed tree
+shows only the four parity/environment failures proven
+identical on the pristine 0.4.7 tree. Ship: feature
+`93b837a`, fixes `f0acd42` / `03bbff5` / `1b098f2` /
+`df8f387` on SoMaCoSF/omarchy-preflight main; installed
+sha-verified 44/44; update-check current; fleet index
+row to 0.5.0 (WITNESS's act in the registry drafts).
