@@ -914,6 +914,7 @@ class Ctx:
 #                  updatelib state) + the command's own
 #                  somacomarchy-cli (SOM-DOC-11051)
 #   container      containerlib.state_dir
+#   widgets        widgetslib.state_dir ($WIDGETS_STATE_DIR)
 # A fleet entry with no row here is not skipped: its state
 # aspect grades UNKNOWN, naming the missing record — the
 # table is how a plugin's state joins coverage, and the
@@ -929,6 +930,7 @@ FLEET_STATE_LEAVES = {
     "somacomarchy.preflight": ("preflight",),
     "somacomarchy.cli": ("cli-panel", "somacomarchy-cli"),
     "somacomarchy.container": ("container",),
+    "somacomarchy.widgets": ("widgets",),
 }
 
 # Leaves whose full path a path token (with its env seam)
@@ -945,6 +947,7 @@ _ENV_LEAVES = {
     "cli-panel": "CLI_PANEL_STATE_DIR",
     "container": "CONTAINER_STATE_DIR",
     "preflight": "PREFLIGHT_STATE_DIR",
+    "widgets": "WIDGETS_STATE_DIR",
 }
 
 

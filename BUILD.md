@@ -2268,3 +2268,15 @@ identical on the pristine 0.4.7 tree. Ship: feature
 `df8f387` on SoMaCoSF/omarchy-preflight main; installed
 sha-verified 44/44; update-check current; fleet index
 row to 0.5.0 (WITNESS's act in the registry drafts).
+
+## v0.5.1 — the widgets row joins the fleet state table (SOM-DOC-11166)
+
+The fleet completion pass (SOM-DOC-11166) found the widgets
+plugin's state-dir, update-check and snapshot rows grading
+UNKNOWN: `FLEET_STATE_LEAVES` in `bin/preflightlib.py` carried
+no row for `somacomarchy.widgets`, and the table's own doctrine
+is that a missing row grades UNKNOWN and names the ask. The row
+now stands — leaf `widgets`, mirroring `widgetslib.state_dir`
+with its `$WIDGETS_STATE_DIR` env seam in `_ENV_LEAVES` — and
+the three rows grade from the plugin's own state dir. No check
+item, grade word or verdict math changes; coverage only.
