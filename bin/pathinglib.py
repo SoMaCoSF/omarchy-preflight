@@ -465,7 +465,7 @@ def leg_tailnet(surf):
     self_node = ts.get("Self") or {}
     state = ts.get("BackendState")
     online = self_node.get("Online")
-    dns = self_node.get("DNSName") or "?"
+    dns = (self_node.get("DNSName") or "?").rstrip(".")
     if state == "Running" and online:
         parts.append("OS node %s online (BackendState %s)"
                      % (dns, state))
@@ -498,8 +498,10 @@ def leg_rex_server(surf):
     parts = []
     bad = []
     if server.get("state") == "up":
-        parts.append("server up (rex %s)"
-                     % (server.get("version") or "?"))
+        version = server.get("version")
+        if isinstance(version, dict):
+            version = version.get("rex_version") or "?"
+        parts.append("server up (rex %s)" % (version or "?"))
     else:
         bad.append("server state %s" % server.get("state"))
     if rex_ts.get("state") == "running" and \
@@ -544,7 +546,8 @@ def leg_doors(surf):
     codes["loopback"] = surf.http_status(
         "http://127.0.0.1:%d/" % port)
     ts, _ = surf.tailscale_status()
-    dns = ((ts or {}).get("Self") or {}).get("DNSName") or ""
+    dns = (((ts or {}).get("Self") or {}).get("DNSName")
+           or "").rstrip(".")
     serve, serve_why = surf.tailscale_serve()
     if dns and serve:
         codes["serve-door"] = surf.http_status("https://%s/" % dns)
@@ -712,21 +715,19 @@ def leg_rex_model(surf):
     sentinel = "PATHING_END_%s" % nonce
     command = ("%s '%s' > %s 2>&1; echo %s\n"
                % (ask, ASK_PROMPT, out_path, sentinel))
+    # The output file is the ground truth, polled directly: the
+    # terminal echoes the written command line, sentinel and
+    # all, the moment it is typed — a screen match for the
+    # sentinel can fire before the ask has even started (the
+    # first live run read the file mid-ask and found no done
+    # event). The screen is consulted only to distinguish
+    # "finished without a done event" from "never finished".
+    sentinel_line = re.compile(r"(?m)^%s\s*$" % sentinel)
 
-    def work(sid, block_id):
-        rc, _, _ = surf.rex_act(["write", sid, block_id, command],
-                                timeout=30)
-        if rc != 0:
-            return {"problem": "write to the probe terminal "
-                               "failed (rc %s)" % rc}
-        _, found = _screen_until(surf, sid, block_id, sentinel,
-                                 ASK_TIMEOUT + 60)
-        if not found:
-            return {"problem": "the ask inside the Rex terminal "
-                               "did not finish within %ds"
-                               % (ASK_TIMEOUT + 60)}
-        text = surf.read_file(out_path)
+    def ask_events():
         done = None
+        error = None
+        text = surf.read_file(out_path)
         for line in (text or "").splitlines():
             try:
                 event = json.loads(line)
@@ -734,9 +735,41 @@ def leg_rex_model(surf):
                 continue
             if event.get("event") == "done":
                 done = event
+            elif event.get("event") == "error":
+                error = event
+        return done, error
+
+    def work(sid, block_id):
+        rc, _, _ = surf.rex_act(["write", sid, block_id, command],
+                                timeout=30)
+        if rc != 0:
+            return {"problem": "write to the probe terminal "
+                               "failed (rc %s)" % rc}
+        deadline = time.time() + ASK_TIMEOUT + 60
+        done = None
+        error = None
+        while time.time() < deadline:
+            done, error = ask_events()
+            if done is not None or error is not None:
+                break
+            time.sleep(SCREEN_POLL)
+        if error is not None and done is None:
+            return {"problem": "the ask inside the Rex terminal "
+                               "errored: %s" % _short(
+                                   error.get("message")
+                                   or error.get("error") or error)}
         if done is None:
-            return {"problem": "no done event in the ask output "
-                               "written inside the Rex terminal"}
+            rc2, data, _ = surf.rex_act(["screen", sid, block_id],
+                                        timeout=30)
+            content = (data or {}).get("content") or ""
+            if sentinel_line.search(content):
+                return {"problem": "the ask inside the Rex "
+                                   "terminal finished (sentinel "
+                                   "seen) but its output holds "
+                                   "no done event"}
+            return {"problem": "the ask inside the Rex terminal "
+                               "did not finish within %ds"
+                               % (ASK_TIMEOUT + 60)}
         reply = (done.get("reply") or "").strip()
         if not reply:
             return {"problem": "the ask inside the Rex terminal "
@@ -789,7 +822,7 @@ def leg_witness(surf):
         if record:
             parts.append("%s standup %s (%s)"
                          % (plugin, record.get("id") or "?",
-                            record.get("created_at") or "?"))
+                            record.get("ts") or "?"))
         else:
             bad.append("no standup record for %s" % plugin)
     receipts = surf.rex_receipts_path()

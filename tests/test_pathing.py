@@ -385,6 +385,28 @@ class TestLegGrades(PathingCase):
         # no leg silently dropped
         self.assertEqual(len(record["legs"]), 8)
 
+    def test_rex_model_waits_for_the_file_not_the_echo(self):
+        # The terminal echoes the written command — sentinel
+        # included — the moment it is typed. The leg must poll
+        # the ask's output file for the done event, not trust
+        # the screen: here the file completes only on the
+        # third read, after the sentinel is already visible.
+        class SlowAsk(FakeSurfaces):
+            def __init__(self):
+                super().__init__()
+                self.reads = 0
+
+            def read_file(self, path):
+                if "preflight-pathing-" in path:
+                    self.reads += 1
+                    if self.reads < 3:
+                        return '{"event": "meta"}\n'
+                return super().read_file(path)
+
+        record = pathinglib.run_suite(SlowAsk(), write=False)
+        self.assertEqual(self.grades(record)["rex-model"],
+                         "PASS")
+
     def test_undestroyed_session_fails_the_leg(self):
         class Leaky(FakeSurfaces):
             def rex_act(self, args, timeout=60):
