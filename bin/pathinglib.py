@@ -450,35 +450,35 @@ def _probe_sessions(probe):
 def leg_tailnet(surf):
     ts, ts_why = surf.tailscale_status()
     probe, probe_why = surf.rex_probe()
-    if ts is None and probe is None:
-        return _leg("tailnet", "UNAVAILABLE",
-                    "neither surface answered: %s; %s"
-                    % (ts_why, probe_why))
+    if ts is None or probe is None:
+        # A surface that is not installed or cannot run makes
+        # the leg ungradable from here — UNAVAILABLE, not a
+        # failure of a path that was never read.
+        missing = []
+        if ts is None:
+            missing.append("OS tailnet unread: %s" % ts_why)
+        if probe is None:
+            missing.append("rex leg unread: %s" % probe_why)
+        return _leg("tailnet", "UNAVAILABLE", "; ".join(missing))
     parts = []
     bad = []
-    if ts is None:
-        bad.append("OS tailnet unread: %s" % ts_why)
+    self_node = ts.get("Self") or {}
+    state = ts.get("BackendState")
+    online = self_node.get("Online")
+    dns = self_node.get("DNSName") or "?"
+    if state == "Running" and online:
+        parts.append("OS node %s online (BackendState %s)"
+                     % (dns, state))
     else:
-        self_node = ts.get("Self") or {}
-        state = ts.get("BackendState")
-        online = self_node.get("Online")
-        dns = self_node.get("DNSName") or "?"
-        if state == "Running" and online:
-            parts.append("OS node %s online (BackendState %s)"
-                         % (dns, state))
-        else:
-            bad.append("OS node %s BackendState %s, Online %s"
-                       % (dns, state, online))
-    rex_ts = ((probe or {}).get("config") or {}).get("tailscale") or {}
-    if probe is None:
-        bad.append("rex leg unread: %s" % probe_why)
+        bad.append("OS node %s BackendState %s, Online %s"
+                   % (dns, state, online))
+    rex_ts = (probe.get("config") or {}).get("tailscale") or {}
+    state = rex_ts.get("state")
+    dns = rex_ts.get("dns_name") or "?"
+    if state == "running":
+        parts.append("rex device %s running" % dns)
     else:
-        state = rex_ts.get("state")
-        dns = rex_ts.get("dns_name") or "?"
-        if state == "running":
-            parts.append("rex device %s running" % dns)
-        else:
-            bad.append("rex device %s state %s" % (dns, state))
+        bad.append("rex device %s state %s" % (dns, state))
     if bad:
         return _leg("tailnet", "FAIL", "; ".join(parts + bad),
                     "Bring the named tailnet leg up (OS: tailscale "

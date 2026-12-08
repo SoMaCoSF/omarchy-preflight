@@ -326,6 +326,19 @@ class TestLegGrades(PathingCase):
         record = pathinglib.run_suite(self.surf, write=False)
         self.assertEqual(self.grades(record)["tailnet"], "FAIL")
 
+    def test_tailnet_unavailable_when_one_surface_absent(self):
+        # The OS CLI answering while rex-probe is absent (the
+        # test-fixture-on-a-real-box shape) must not grade the
+        # leg FAIL: a surface that cannot run makes the leg
+        # ungradable, not failed.
+        class NoRex(FakeSurfaces):
+            def rex_probe(self):
+                return None, "rex-probe absent"
+
+        record = pathinglib.run_suite(NoRex(), write=False)
+        self.assertEqual(self.grades(record)["tailnet"],
+                         "UNAVAILABLE")
+
     def test_models_wrong_shape_fails(self):
         self.surf.models_ok = False
         record = pathinglib.run_suite(self.surf, write=False)
